@@ -6,6 +6,7 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Added
 
+- The hosted demo carries Open Graph and Twitter card tags on every page (its own title and URL, a shared 1200x630 `og.png`), so a link to it shows a preview card.
 - The hosted demo deploys itself: `.github/workflows/pages.yml` publishes every `dev` commit that passes CI and checks the live site serves that build.
 - **EXIF capture date for landed files** (#54). Ingest reads EXIF `DateTimeOriginal` (plus `OffsetTimeOriginal` when present) from the downloaded bytes before any downscale or re-encode. It records the value as `captured_at` (ISO 8601) with `captured_at_source: "exif"` in the provenance DB, the `/photos` API and the export sidecar. Blank, zeroed, pre-1826 or future dates are left `NULL`, and IFD0 `DateTime` (last modified) is never used. On a scan, EXIF dates the scan, not the shot. Existing pools gain the two nullable columns on their next read-write open. A pool served read-only before then reads them as `NULL`.
 
