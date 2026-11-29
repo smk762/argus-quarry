@@ -57,3 +57,18 @@ def test_source_label_uses_only_this_runs_sample(tmp_path, monkeypatch, capsys):
     )
     table = json.loads(capsys.readouterr().out)
     assert table["source"] == "flickr.photos.getInfo dates.posted"
+    assert table["source_counts"] == {"api": 2}
+
+
+def test_source_label_names_every_fetch_path_and_none_when_nothing_was_dated():
+    from collections import Counter
+
+    label = calibrate_flickr_upload.source_label
+    api, page = calibrate_flickr_upload.SOURCE_LABELS["api"], calibrate_flickr_upload.SOURCE_LABELS["page"]
+    assert label(Counter({"api": 3})) == api
+    assert label(Counter({"page": 3})) == page
+    # A mostly-API run that fell back to pages for a few is not recorded as page-sourced only.
+    assert label(Counter({"api": 40, "page": 2})) == f"{api} + {page}"
+    assert label(Counter({"api": 1, "page": 9})) == f"{page} + {api}"
+    assert "none" in label(Counter())
+    assert api not in label(Counter()) and page not in label(Counter())
