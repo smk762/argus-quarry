@@ -9,6 +9,9 @@
 [![Python](https://img.shields.io/pypi/pyversions/argus-quarry)](https://pypi.org/project/argus-quarry/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/smk762/argus-quarry/actions/workflows/ci.yml/badge.svg)](https://github.com/smk762/argus-quarry/actions/workflows/ci.yml)
+[![dragonhound.dev](https://img.shields.io/badge/dragonhound.dev-argus--quarry-1d5f74)](https://dragonhound.dev/packages/quarry/)
+[![Docs](https://img.shields.io/badge/docs-docs.dragonhound.dev-2a4a7a)](https://docs.dragonhound.dev/packages/quarry/)
+[![Live demo](https://img.shields.io/badge/live_demo-quarry.dragonhound.dev-8f6210)](https://quarry.dragonhound.dev/)
 
 **Provenance-first acquisition of public-domain / CC0 images** — the *input
 stage* of the Argus suite. The quarry digs up raw material: it downloads images
