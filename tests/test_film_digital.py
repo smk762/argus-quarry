@@ -74,6 +74,71 @@ def test_the_store_export_keeps_only_this_sets_valid_labels(tmp_path):
     assert fds.read_store_export(rows) == {"2000-now|ge0.7#1": "digital"}
 
 
+def _assert_strata_fill_their_quota(sample: dict) -> None:
+    """Every (era, band) stratum holds its quota minus its recorded shortfall, and no other stratum appears.
+
+    A stratum whose whole quota is a recorded shortfall holds nothing, so it is never a key in ``counts``.
+    """
+    counts = Counter(f"{it['clip_era']}|{it['band']}" for it in sample["items"])
+    quota, short = sample["quota"], sample.get("short") or {}
+    expected = {f"{era}|{band}" for era in quota for band, _, _ in fds.BANDS}
+    assert set(counts) <= expected, set(counts) - expected
+    for stratum in expected:
+        era = stratum.split("|", 1)[0]
+        assert counts[stratum] == quota[era] - short.get(stratum, 0), stratum
+
+
+def _strata_sample(quota: dict[str, int], short: dict[str, int]) -> dict:
+    items = []
+    for era, n in quota.items():
+        for band, _, _ in fds.BANDS:
+            stratum = f"{era}|{band}"
+            items += [{"id": f"{stratum}#{i}", "clip_era": era, "band": band} for i in range(n - short.get(stratum, 0))]
+    return {"items": items, "quota": quota, "short": short}
+
+
+def test_a_stratum_whose_whole_quota_is_a_recorded_shortfall_passes():
+    band = fds.BANDS[0][0]
+    _assert_strata_fill_their_quota(_strata_sample({"2000-now": 3, "1990s": 3}, {f"1990s|{band}": 3}))
+
+
+def test_an_unrecorded_shortfall_or_a_stray_stratum_fails():
+    band = fds.BANDS[0][0]
+    missing = _strata_sample({"2000-now": 3}, {f"2000-now|{band}": 3})
+    missing["short"] = {}
+    with pytest.raises(AssertionError):
+        _assert_strata_fill_their_quota(missing)
+    stray = _strata_sample({"2000-now": 3}, {})
+    stray["items"].append({"id": "x", "clip_era": "1900s", "band": band})
+    with pytest.raises(AssertionError):
+        _assert_strata_fill_their_quota(stray)
+
+
+def test_raters_whose_files_share_a_basename_are_both_reported(tmp_path):
+    import contextlib
+    import io
+
+    sample = _sample({"2000-now|ge0.7": 2}, {"2000-now|ge0.7": 10})
+    (tmp_path / "s.json").write_text(json.dumps(sample))
+    (tmp_path / "ref.json").write_text(json.dumps({"labels": {"2000-now|ge0.7#0": "digital"}}))
+    raters = []
+    for name, label in (("raterA", "digital"), ("raterB", "film")):
+        (tmp_path / name).mkdir()
+        raters.append(tmp_path / name / "labels.json")
+        raters[-1].write_text(json.dumps({"labels": {"2000-now|ge0.7#0": label}}))
+    args = type(
+        "A",
+        (),
+        {"sample": tmp_path / "s.json", "labels": tmp_path / "ref.json", "worst_case": False, "compare": raters},
+    )
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        fds.cmd_report(args)
+    agreement = json.loads(buf.getvalue())["agreement"]
+    assert set(agreement) == {str(p) for p in raters}
+    assert agreement[str(raters[0])]["agree"] == 1 and agreement[str(raters[1])]["agree"] == 0
+
+
 def test_the_committed_sample_is_blind_balanced_and_iNaturalist_free():
     path = ROOT / "docs" / "film-digital" / "sample.json"
     if not path.is_file():
@@ -83,13 +148,7 @@ def test_the_committed_sample_is_blind_balanced_and_iNaturalist_free():
     assert len({it["id"] for it in sample["items"]}) == len(sample["items"]) >= 280
     # Each (era, band) stratum fills its quota, minus a recorded shortfall. A sample that is
     # entirely one band would still pass the checks above.
-    counts = Counter(f"{it['clip_era']}|{it['band']}" for it in sample["items"])
-    quota, short = sample["quota"], sample.get("short") or {}
-    expected = {f"{era}|{band}" for era in quota for band, _, _ in fds.BANDS}
-    assert set(counts) == expected
-    for stratum in expected:
-        era = stratum.split("|", 1)[0]
-        assert counts[stratum] == quota[era] - short.get(stratum, 0)
+    _assert_strata_fill_their_quota(sample)
     template = (ROOT / "scripts" / "film_digital_labeller.template.html").read_text()
     assert "clip_era" not in template and "conf" not in template.lower().replace(
         "confidence", ""

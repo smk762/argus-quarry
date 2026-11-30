@@ -347,30 +347,84 @@ def test_build_cleanup_keeps_the_build_a_concurrent_publish_pointed_at(built, mo
 
 
 def test_index_files_are_durable_before_older_builds_are_deleted(tmp_path, monkeypatch):
-    import os
     import shutil
 
     path = tmp_path / "v.npy"
     np.save(path, np.eye(4, dtype=np.float32))
     out = tmp_path / "out"
     sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
-    events: list[object] = []
-    real_fsync, real_rmtree = os.fsync, shutil.rmtree
+    events: list[tuple[str, Path]] = []
+    real_rmtree = shutil.rmtree
 
-    def spy_fsync(fd):
-        events.append("fsync")
-        return real_fsync(fd)
+    real_file, real_dir = sem._fsync_file, sem._fsync_dir
+
+    def spy_file(p):
+        events.append(("fsync", Path(p)))
+        return real_file(p)
+
+    def spy_dir(p):
+        events.append(("fsync", Path(p)))
+        return real_dir(p)
 
     def spy_rmtree(target, *a, **k):
-        events.append(("rmtree", Path(target).name))
+        events.append(("rmtree", Path(target)))
         return real_rmtree(target, *a, **k)
 
-    monkeypatch.setattr(os, "fsync", spy_fsync)
+    monkeypatch.setattr(sem, "_fsync_file", spy_file)
+    monkeypatch.setattr(sem, "_fsync_dir", spy_dir)
     monkeypatch.setattr(shutil, "rmtree", spy_rmtree)
+    meta = sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
+    removed = next(i for i, (kind, _) in enumerate(events) if kind == "rmtree")
+    synced_before = {p.name for kind, p in events[:removed] if kind == "fsync"}
+    # Every index file, the build directory, the pointer and the directory holding it all reach
+    # disk before the first older build is deleted, not just one of them.
+    final = out / meta["dir"]
+    building = f".{final.name}.building"  # fsynced under its build name, then renamed
+    expected = {f.name for f in final.iterdir()} | {building, sem.pointer_path(out, "tiny").name, out.name}
+    assert expected <= synced_before, expected - synced_before
+    assert not any(kind == "fsync" for kind, _ in events[removed:])
+
+
+def test_a_failure_after_the_pointer_flip_keeps_the_build_it_names(tmp_path, monkeypatch):
+    path = tmp_path / "v.npy"
+    np.save(path, np.eye(4, dtype=np.float32))
+    out = tmp_path / "out"
     sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
-    assert "fsync" in events
-    removed = next(i for i, event in enumerate(events) if isinstance(event, tuple))
-    assert events.index("fsync") < removed
+    real_dir = sem._fsync_dir
+
+    def failing_dir(p):
+        if Path(p) == out:
+            raise OSError(5, "EIO")
+        return real_dir(p)
+
+    monkeypatch.setattr(sem, "_fsync_dir", failing_dir)
+    with pytest.raises(OSError):
+        sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
+    # The pointer was already flipped: the build it names must still be there.
+    raw = json.loads(sem.pointer_path(out, "tiny").read_text())
+    assert (out / raw["dir"]).is_dir()
+    assert sem.load_vector_index(out, "tiny") is not None
+
+
+def test_a_failure_before_the_pointer_flip_leaves_no_temp_pointer(tmp_path, monkeypatch):
+    path = tmp_path / "v.npy"
+    np.save(path, np.eye(4, dtype=np.float32))
+    out = tmp_path / "out"
+    first = sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
+    real_file = sem._fsync_file
+
+    def failing_file(p):
+        if Path(p).name.startswith(".tiny.semantic.json."):
+            raise OSError(28, "ENOSPC")
+        return real_file(p)
+
+    monkeypatch.setattr(sem, "_fsync_file", failing_file)
+    with pytest.raises(OSError):
+        sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
+    assert sem.read_pointer(out, "tiny")["dir"] == first["dir"]
+    assert sorted(p.name for p in out.iterdir() if not p.name.endswith(".lock")) == sorted(
+        [first["dir"], "tiny.semantic.json"]
+    )
 
 
 # ── server ───────────────────────────────────────────────────────────────

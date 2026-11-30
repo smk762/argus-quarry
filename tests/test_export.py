@@ -199,6 +199,31 @@ def test_same_stem_files_in_one_subject_never_share_a_sidecar(config, tmp_path):
     assert meta["sha256"] == first.sha256
 
 
+def test_a_re_export_meeting_the_clash_first_still_refreshes_the_published_file(config, tmp_path, monkeypatch):
+    """A re-export that meets the clashing row first skips it, and still re-publishes the earlier owner."""
+    import json
+
+    _land_two(config)
+    dest = tmp_path / "published"
+    with ProvenanceStore(config.db_path) as store:
+        first, second = store.iter_photographs(category="identity")
+        subject_dir = config.images_dir / "identity" / second.subject
+        clash = f"{first.filename.rsplit('.', 1)[0]}.png"
+        (subject_dir / second.filename).rename(subject_dir / clash)
+        store._conn.execute("UPDATE photographs SET filename = ? WHERE id = ?", (clash, second.id))
+        store._conn.commit()
+        export_tree(config, store, dest, mode="copy", category="identity")
+        published = dest / "identity" / first.subject
+        (published / first.filename).with_suffix(".json").unlink()  # so a refresh is visible
+        real = store.iter_photographs
+        monkeypatch.setattr(store, "iter_photographs", lambda **kw: list(reversed(list(real(**kw)))))
+        again = export_tree(config, store, dest, mode="copy", category="identity")
+    assert again.published == 1 and again.skipped == 1
+    assert not (published / clash).exists()
+    meta = json.loads((published / first.filename).with_suffix(".json").read_text())
+    assert meta["sha256"] == first.sha256
+
+
 def test_the_sidecar_carries_the_capture_date_and_its_source(config, tmp_path):
     import json
 

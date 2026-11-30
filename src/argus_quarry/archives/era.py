@@ -371,7 +371,8 @@ def build_scores(
     vector-index build does), scored, written as a small part file and freed. Part files
     survive an interruption under ``.<name>.era.parts/``, so a rerun with the same prompt
     set and the same embedding files resumes where it stopped. ``limit_rows`` scores only
-    the first rows (a sample run); rows past it stay unscored (NULL) in the index.
+    the first rows (a sample run); rows past it stay unscored (NULL) in the index. ``limit_rows=0``
+    is a no-op: it writes nothing and leaves any published scores as they are.
     """
     from argus_quarry.archives import semantic as sem  # the shared chunked .npy reader
 
@@ -389,7 +390,13 @@ def build_scores(
     total = sum(sizes)
     if total != expected_rows:
         raise EraUnavailable(f"{name}: embeddings have {total:,} rows but the metadata has {expected_rows:,}")
-    stop = min(total, limit_rows) if limit_rows else total
+    if limit_rows is not None and limit_rows < 0:
+        raise ValueError(f"limit_rows must be >= 0, got {limit_rows}")
+    if limit_rows == 0:
+        # A no-op, never a full pass (``0`` is falsy) and never an empty file published over the
+        # scores already there: nothing is scored, written, resumed or discarded.
+        return {"rows": 0, "total": total, "prompts_sha256": prompts.sha256, "built_at": None}
+    stop = total if limit_rows is None else min(total, limit_rows)
 
     out_root.mkdir(parents=True, exist_ok=True)
     parts = out_root / f".{name}.era.parts"

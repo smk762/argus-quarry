@@ -33,6 +33,7 @@ import argparse
 import json
 import math
 import sys
+from collections import Counter
 from pathlib import Path
 
 import duckdb
@@ -321,9 +322,13 @@ def cmd_report(args: argparse.Namespace) -> int:
     if unknown:
         raise SystemExit(f"unknown label value(s): {unknown}")
     out = report(sample, labels)
-    for path in args.compare or []:
+    compare = args.compare or []
+    names = Counter(path.name for path in compare)
+    for path in compare:
         rater = json.loads(path.read_text())
-        out.setdefault("agreement", {})[path.name] = agreement(ref_labels, rater.get("labels", rater))
+        # Keyed by basename, or by the path as given when two raters' files share one, so none overwrites another.
+        key = path.name if names[path.name] == 1 else str(path)
+        out.setdefault("agreement", {})[key] = agreement(ref_labels, rater.get("labels", rater))
     print(json.dumps(out, indent=2))
     return 0
 
