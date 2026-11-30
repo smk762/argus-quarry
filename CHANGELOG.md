@@ -32,7 +32,7 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 - A semantic-index build that fails after flipping the pointer (an fsync of the pointer or its directory raising) no longer deletes the build the pointer now names, and a build that fails before the flip removes its temporary pointer file.
 - Export: a re-export that meets a same-stem clash before the file an earlier export published no longer skips both; the earlier owner is re-published with its own sidecar.
-- `build_scores(limit_rows=0)` scores no rows instead of the whole archive, and a negative `limit_rows` is refused.
+- `build_scores(limit_rows=0)` is a no-op (nothing scored, written or replaced) instead of scoring the whole archive, and a negative `limit_rows` is refused.
 - `scripts/calibrate_flickr_upload.py` names every fetch path that dated the sample in the table's `source` (and counts them in `source_counts`), instead of labelling any mixed or empty run as page-sourced.
 - `scripts/film_digital_set.py report`: two `--compare` files with the same basename are keyed by path, so neither overwrites the other's agreement.
 - Film/digital sampling deletes the downloaded original of a rejected or unreadable candidate, so the next run fetches a replacement. Thumbnails apply EXIF orientation. Inter-rater agreement is scored against the real reference labels.

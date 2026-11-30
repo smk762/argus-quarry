@@ -274,12 +274,20 @@ def test_a_sample_run_leaves_the_rest_unscored(cfg):
     assert archive.count(ArchiveQuery(clip_eras=list(ze.ERAS))) == 40
 
 
-def test_limit_rows_zero_scores_nothing_and_a_negative_limit_is_refused(tmp_path):
+def test_limit_rows_zero_is_a_noop_and_a_negative_limit_is_refused(tmp_path):
     path = tmp_path / "v.npy"
     np.save(path, _vectors()[:64])
+    # Nothing published yet: a zero-row run writes nothing at all.
     built = ze.build_scores([path], tmp_path, "z", expected_rows=64, prompts=_prompts(), chunk_rows=32, limit_rows=0)
     assert built["rows"] == 0 and built["total"] == 64
-    assert ze.read_scores_meta(tmp_path, "z")["rows"] == 0
+    assert not ze.scores_path(tmp_path, "z").exists()
+    assert not (tmp_path / ".z.era.parts").exists()
+    # Scores already published: a zero-row run leaves them byte for byte.
+    ze.build_scores([path], tmp_path, "z", expected_rows=64, prompts=_prompts(), chunk_rows=32)
+    before = ze.scores_path(tmp_path, "z").read_bytes()
+    ze.build_scores([path], tmp_path, "z", expected_rows=64, prompts=_prompts(), chunk_rows=32, limit_rows=0)
+    assert ze.scores_path(tmp_path, "z").read_bytes() == before
+    assert ze.read_scores_meta(tmp_path, "z")["rows"] == 64
     with pytest.raises(ValueError, match="limit_rows"):
         ze.build_scores([path], tmp_path, "n", expected_rows=64, prompts=_prompts(), chunk_rows=32, limit_rows=-1)
     assert not ze.scores_path(tmp_path, "n").exists()
