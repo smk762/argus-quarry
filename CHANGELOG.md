@@ -27,6 +27,7 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 - The archive index schema is now 7 (the `clip_*` columns, then `upload_year`, then `museum_*`). Older indexes report `stale` until `archives index` rebuilds them.
 - `NetClient.get_json` no longer retries a permanent error: `403`/`404`/`410` raise `RemoteGone` and any other non-transient status raises `httpx.HTTPStatusError` on the first response, instead of `RuntimeError` after every retry and backoff.
 - The archive thumb fetch no longer reads the `HTTP(S)_PROXY` environment: it now always connects to the address it has checked.
+- `scripts/record_tape.py` stamps a recording's `started_at` / `finished_at` with argus-cortex's `utc_now_iso` instead of its own copy (#85). The tape keeps its `Z` suffix, so recordings and the demo site read the same as before.
 
 ### Fixed
 
