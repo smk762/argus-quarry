@@ -31,11 +31,11 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 
 import yaml
+from argus_cortex import utc_now_iso
 from PIL import Image, ImageOps
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -148,10 +148,6 @@ def _versions() -> dict:
     }
 
 
-def _now() -> str:
-    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-
-
 def _thumb(src: Path, dest: Path) -> dict:
     dest.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(src) as im:
@@ -193,7 +189,8 @@ def record(args: argparse.Namespace) -> None:
     config = QuarryConfig(home=home)
     if config.user_agent != DEFAULT_USER_AGENT:
         raise SystemExit("record: expected quarry's default user agent")
-    started = _now()
+    # The tape keeps its `Z` suffix: web/src/app/page.tsx renders it as " UTC".
+    started = utc_now_iso().replace("+00:00", "Z")
     entries: list[dict] = []
     rerun: dict[str, int] = {}
     t0 = time.monotonic()
@@ -272,7 +269,7 @@ def record(args: argparse.Namespace) -> None:
     run = {
         "format": "argus-quarry-run",
         "started_at": started,
-        "finished_at": _now(),
+        "finished_at": utc_now_iso().replace("+00:00", "Z"),
         "seconds": round(time.monotonic() - t0),
         "versions": _versions(),
         "settings": {
