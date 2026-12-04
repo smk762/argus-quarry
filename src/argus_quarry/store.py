@@ -6,6 +6,15 @@ ingest is a no-op and reruns are idempotent. ``status`` tracks resumability.
 Subjects carry a ``category`` (identity / wardrobe / setting / concept) so a
 single pool can serve multiple LoRA-training workflows. WAL mode gives one
 writer plus safe concurrent readers.
+
+Read paths must not mutate the pool (DESIGN.md section 9): ``list``/``stats``/
+``export``/``verify`` (without ``--repair``) and the server open through
+:meth:`ProvenanceStore.open_readable` (the CLI's ``_open_reader``), which tolerates a
+``:ro``-mounted ``$QUARRY_HOME`` (issue #5) and refuses to read past an
+un-checkpointed WAL rather than serve stale data. Don't loosen that.
+
+``_migrate`` upgrades pre-0.2 pools (people -> subjects, flat -> category layout) in
+place; keep it, with the pre-0.2 aliases in :mod:`argus_quarry.models`.
 """
 
 from __future__ import annotations

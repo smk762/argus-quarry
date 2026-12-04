@@ -31,6 +31,8 @@ from argus_quarry.models import Alternate, SourceRecord
 logger = structlog.get_logger()
 
 DATASET_URL = "https://huggingface.co/datasets/madebyollin/megalith-10m"
+# Keep this label free of the substring "cc0" ("CC-zero" on purpose), or normalise_licence
+# would record Megalith items as CC0 rather than PD.
 LICENCE = "public domain or equivalent (Megalith-10m filter: Flickr PDM / CC-zero / Flickr Commons / US Gov)"
 
 
