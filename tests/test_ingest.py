@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from conftest import FakeNet, make_exif_jpeg, make_image_bytes, make_record
 
@@ -326,6 +328,7 @@ def test_the_capture_date_survives_a_downscale(config):
         {"original": "2001:13:40 25:00:00"},  # not a date
         {"original": "1700:01:01 00:00:00"},  # before photography
         {"original": "2999:01:01 00:00:00"},  # the future
+        {"original": f"{datetime.now(UTC) + timedelta(days=30):%Y:%m:%d %H:%M:%S}"},  # later this year or next
     ],
 )
 def test_no_trustworthy_exif_date_records_no_capture_date(config, exif):

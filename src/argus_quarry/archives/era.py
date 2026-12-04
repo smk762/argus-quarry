@@ -190,8 +190,11 @@ class PromptSet:
 
     def __post_init__(self) -> None:
         np = _np()
-        self.kinds = [lb.split(":", 1)[0] for lb in self.labels]
-        self.eras = [lb.split(":", 1)[1] for lb in self.labels]
+        malformed = [lb for lb in self.labels if ":" not in lb]
+        if malformed:
+            raise EraUnavailable(f"prompt set has label(s) without a kind:era separator: {', '.join(malformed)}")
+        self.kinds = [lb.partition(":")[0] for lb in self.labels]
+        self.eras = [lb.partition(":")[2] for lb in self.labels]
         unknown = {*self.kinds} - {*KINDS} | {*self.eras} - {*ERAS}
         if unknown:
             raise EraUnavailable(f"prompt set names unknown kind(s)/era(s): {', '.join(sorted(unknown))}")

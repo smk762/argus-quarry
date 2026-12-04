@@ -32,6 +32,13 @@ def _prompts(sha: str = "test-prompts") -> ze.PromptSet:
     return ze.PromptSet(LABELS, matrix, np.zeros(len(LABELS), np.float32), 100.0, sha256=sha)
 
 
+def test_a_label_without_a_separator_is_era_unavailable_not_an_index_error():
+    labels = [*LABELS[:-1], "photo-1900"]
+    matrix = np.eye(len(labels), DIM, dtype=np.float32)
+    with pytest.raises(ze.EraUnavailable, match="separator"):
+        ze.PromptSet(labels, matrix, np.zeros(len(labels), np.float32), 100.0)
+
+
 def _label_of(i: int) -> str:
     return LABELS[i % len(LABELS)]
 

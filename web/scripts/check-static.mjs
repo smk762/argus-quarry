@@ -11,31 +11,65 @@
 //   - the whole export stays small (Cloudflare Pages caps a file at 25 MiB; this site aims under 30 MB in all)
 //
 //   node scripts/check-static.mjs [outDir]   (run by `npm run build`)
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { denylistFromEnv, opsecHits } from "./opsec.mjs";
 
 const out = process.argv[2] ?? "out";
 const problems = [];
+// Files and symlinks alike: a static export has no reason to hold a link, and a host that follows one would publish
+// whatever it points at, past the inventory and the size budget. Every link is a problem of its own.
 const list = (dir) =>
   existsSync(dir)
     ? readdirSync(dir, { withFileTypes: true, recursive: true })
-        .filter((e) => e.isFile())
+        .filter((e) => e.isFile() || e.isSymbolicLink())
         .map((e) => join(e.parentPath, e.name))
     : [];
 const files = list(out);
+for (const file of files) if (lstatSync(file).isSymbolicLink()) problems.push(`${file} is a symlink`);
 const denylist = denylistFromEnv();
 const ACCEPTED = new Set(["PD", "CC0"]);
-const FOREIGN = /<(?:img|script|link|source|iframe)\b[^>]*\b(?:src|href|srcset)="(?:https?:)?\/\/[^"]*"/gi;
+
+// Another origin: protocol-relative or with a scheme other than data:/blob: (a page-relative path has neither).
+const REMOTE = /^\s*(?:(?!data:|blob:)[a-z][\w+.-]*:|\/\/)/i;
+const TAG = /<([a-z][\w-]*)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
+const ATTR = /([^\s"'>\/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/gi;
+// Attributes that make the browser fetch something. `href` counts everywhere but a plain link out (<a>, <area>).
+const LOADS = new Set(["src", "href", "xlink:href", "poster", "data", "background"]);
+const SRCSETS = new Set(["srcset", "imagesrcset"]);
+
+/** Every URL in `html` the page would load from another origin, as `<tag attr=url>` strings. */
+function foreignLoads(html) {
+  const found = [];
+  const css = (where, text) => {
+    for (const m of text.matchAll(CSS_URL)) if (REMOTE.test(m[1] ?? m[2] ?? m[3])) found.push(`${where} url(${m[1] ?? m[2] ?? m[3]})`);
+  };
+  for (const [, rawName, attrs] of html.matchAll(TAG)) {
+    const tag = rawName.toLowerCase();
+    for (const m of attrs.matchAll(ATTR)) {
+      const name = m[1].toLowerCase();
+      const value = m[2] ?? m[3] ?? m[4];
+      if (name === "style") css(`<${tag} style>`, value);
+      else if (SRCSETS.has(name)) {
+        for (const candidate of value.split(",")) {
+          const url = candidate.trim().split(/\s+/)[0];
+          if (url && REMOTE.test(url)) found.push(`<${tag} ${name}=${url}>`);
+        }
+      } else if (LOADS.has(name) && !(name === "href" && (tag === "a" || tag === "area")) && REMOTE.test(value)) {
+        found.push(`<${tag} ${name}=${value}>`);
+      }
+    }
+  }
+  for (const [, body] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) css("<style>", body);
+  return found;
+}
 
 for (const file of files.filter((f) => f.endsWith(".html"))) {
   const html = readFileSync(file, "utf8");
   if (!html.includes('http-equiv="Content-Security-Policy"')) problems.push(`${file} has no CSP <meta>`);
-  for (const [tag] of html.matchAll(FOREIGN)) {
-    // Plain <a href> links out are fine; a <link> to another origin is not, except the manifest/icons, which are local.
-    problems.push(`${file} loads from another origin: ${tag.slice(0, 120)}`);
-  }
+  for (const load of foreignLoads(html)) problems.push(`${file} loads from another origin: ${load.slice(0, 120)}`);
   for (const hit of opsecHits(html, denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
 }
 if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");
@@ -68,6 +102,7 @@ else {
 const MiB = 1024 * 1024;
 let total = 0;
 for (const file of files) {
+  if (lstatSync(file).isSymbolicLink()) continue; // already a problem; a dangling one has no size to read
   const size = statSync(file).size;
   total += size;
   if (size > 25 * MiB) problems.push(`${file} is ${(size / MiB).toFixed(1)} MiB, over Cloudflare Pages' 25 MiB file cap`);
