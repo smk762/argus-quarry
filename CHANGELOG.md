@@ -30,6 +30,11 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- Ingest reads an EXIF `DateTimeOriginal` later than a day past now as no capture date, instead of accepting anything up to the end of next year.
+- A prompt set whose label has no `kind:era` separator raises `EraUnavailable`, not `IndexError`.
+- `scripts/calibrate_era.py`: an era with samples and zero recall counts as 0 in balanced accuracy instead of being dropped as if it had no samples.
+- Hosted demo opsec gate: refuses 100.64.0.0/10 (CGNAT / Tailscale) addresses and every fe80::/10 link-local IPv6 prefix, and skips an empty denylist term instead of looping forever.
+- Hosted demo `check-static`: refuses any symlink in the export, and finds remote loads in later `srcset` candidates, single-quoted or unquoted attributes, `poster`, `data` and CSS `url()`.
 - A semantic-index build that fails after flipping the pointer (an fsync of the pointer or its directory raising) no longer deletes the build the pointer now names, and a build that fails before the flip removes its temporary pointer file.
 - Export: a re-export that meets a same-stem clash before the file an earlier export published no longer skips both; the earlier owner is re-published with its own sidecar.
 - `build_scores(limit_rows=0)` is a no-op (nothing scored, written or replaced) instead of scoring the whole archive, and a negative `limit_rows` is refused.

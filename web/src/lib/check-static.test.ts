@@ -1,0 +1,64 @@
+// The post-build export check (scripts/check-static.mjs), run as `npm run build` runs it, against a tiny export.
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+
+const SCRIPT = fileURLToPath(new URL("../../scripts/check-static.mjs", import.meta.url));
+const CSP = '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'">';
+const dirs: string[] = [];
+
+/** A passing export (one page, no records), plus `body` in the page's <body>. */
+function exportWith(body = ""): string {
+  const out = mkdtempSync(join(tmpdir(), "check-static-"));
+  dirs.push(out);
+  mkdirSync(join(out, "tape"));
+  writeFileSync(join(out, "tape", "tape.json"), JSON.stringify({ records: [] }));
+  writeFileSync(join(out, "_headers"), "/*\n  X-Frame-Options: DENY\n");
+  writeFileSync(join(out, "index.html"), `<!doctype html><html><head>${CSP}</head><body>${body}</body></html>`);
+  return out;
+}
+
+function check(out: string) {
+  const run = spawnSync(process.execPath, [SCRIPT, out], { encoding: "utf8", env: { ...process.env, OPSEC_DENYLIST: "" } });
+  return { ok: run.status === 0, stderr: run.stderr };
+}
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("check-static", () => {
+  it("passes a clean export with local images and plain links out", () => {
+    const html = '<img src="tape/thumbs/a.webp" srcset="tape/thumbs/a.webp 1x, tape/thumbs/a-2x.webp 2x"><a href="https://github.com/x">repo</a>';
+    const r = check(exportWith(html));
+    expect(r).toEqual({ ok: true, stderr: "" });
+  });
+
+  it("refuses a symlink under tape/, whatever it points at", () => {
+    const out = exportWith();
+    const secret = join(out, "..", `${out.split("/").pop()}-secret.webp`);
+    writeFileSync(secret, "not cleared");
+    dirs.push(secret);
+    symlinkSync(secret, join(out, "tape", "leak.webp"));
+    const { ok, stderr } = check(out);
+    expect(ok).toBe(false);
+    expect(stderr).toContain("leak.webp is a symlink");
+  });
+
+  it.each([
+    ["a later srcset candidate", '<img src="a.webp" srcset="a.webp 1x, https://upload.wikimedia.org/b.jpg 2x">'],
+    ["a single-quoted src", "<img src='https://upload.wikimedia.org/b.jpg'>"],
+    ["an unquoted src", "<img src=//upload.wikimedia.org/b.jpg>"],
+    ["a video poster", '<video poster="https://upload.wikimedia.org/b.jpg"></video>'],
+    ["an object data", '<object data="https://example.org/x.svg"></object>'],
+    ["an inline style url()", '<div style="background:url(https://upload.wikimedia.org/b.jpg)"></div>'],
+    ["a <style> block url()", "<style>body{background:url('//upload.wikimedia.org/b.jpg')}</style>"],
+  ])("refuses %s from another origin", (_, html) => {
+    const { ok, stderr } = check(exportWith(html));
+    expect(ok).toBe(false);
+    expect(stderr).toContain("loads from another origin");
+  });
+});
