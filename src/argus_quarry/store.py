@@ -12,7 +12,7 @@ Read paths must not mutate the pool (DESIGN.md section 9): ``list``/``stats``/
 :meth:`ProvenanceStore.open_readable` (the CLI's ``_open_reader``), which tolerates a
 ``:ro``-mounted ``$QUARRY_HOME`` (issue #5) and refuses to read past an
 un-checkpointed WAL rather than serve stale data. Don't loosen that, or fall back to a
-read-write open on a read path (the CLI's ``_open_reader`` still does: issue #87).
+read-write open on a read path.
 
 ``_migrate`` upgrades pre-0.2 pools (people -> subjects, flat -> category layout) in
 place; keep it, with the pre-0.2 aliases in :mod:`argus_quarry.models`.
