@@ -38,7 +38,8 @@ class QuarryConfig(BaseModel):
     max_megapixels: float = 12.0
     # Per-download ceiling in bytes (0 = unlimited): a stream past it is aborted and the row
     # marked ``oversize``. A guard against runaway downloads, not a landing size: it is set
-    # well above ordinary originals, which the megapixel cap downscales instead.
+    # well above ordinary originals, which the megapixel cap downscales instead. An oversize
+    # row is skipped until the cap is raised past the bytes it saw (``$QUARRY_MAX_FILE_MB``).
     max_file_bytes: int = Field(default=100 * 1024 * 1024, ge=0)
 
     # Total raw-pool ceiling in bytes. 0 = unlimited.

@@ -6,6 +6,18 @@ reruns resume partials, skip completed/quarantined candidates, and never
 duplicate bytes (SHA256 ``UNIQUE``). The total-archive budget is enforced from
 an O(1) running byte counter seeded once from the DB. Files land under
 ``images/<category>/<subject>/`` so a single pool serves every LoRA workflow.
+
+Licence *policy* lives here alone (:func:`~argus_quarry.models.is_accepted_licence`):
+downloaders and archives report the raw licence string on every candidate and never
+filter. ``sha256`` is the only dedup key; ``phash`` is informational metadata and
+never dedups (near-dup is argus-curator's job).
+
+A record's alternates (mirrors) are tried only when the primary reports the bytes
+gone (``RemoteGone``: 403/404/410), or first when ``prefer_alternates`` is set; other
+failures don't fall back. ``remote_url`` is never rewritten: it stays the full-res
+primary and the resume key, even when the megapixel cap downscales the landed file,
+and a mirror that served the bytes is recorded in ``fetched_from``. The pool budget
+(``$QUARRY_MAX_GB``) stops a run cleanly and resumably (:class:`BudgetReached`).
 """
 
 from __future__ import annotations

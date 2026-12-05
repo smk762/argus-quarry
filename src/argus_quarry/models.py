@@ -89,7 +89,10 @@ def is_accepted_licence(raw: str | None) -> bool:
 
 
 def normalise_category(raw: str | None) -> str:
-    """Canonical category token (lower-cased); empty/None falls back to identity."""
+    """Canonical category token (lower-cased); empty/None falls back to identity.
+
+    Normalised but not validated against the four suite categories, so downstream can extend them.
+    """
     if not raw or not raw.strip():
         return DEFAULT_CATEGORY
     return raw.strip().lower()
@@ -262,6 +265,7 @@ class Photograph(BaseModel):
 
 
 # ── Backward-compatible aliases (the pre-0.2 portrait-only API) ─────────
-# quarry began life person/portrait-only; keep the old names importable.
+# quarry began life person/portrait-only; keep the old names importable, along with
+# ``subjects.load_people`` and the hidden ``people`` CLI command.
 Person = Subject
 PortraitRecord = SourceRecord

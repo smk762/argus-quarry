@@ -2,7 +2,8 @@
 
 ``name -> Archive`` registry, mirroring :mod:`argus_quarry.downloaders`. An archive
 is configured by ``QUARRY_<NAME>_DIR`` and indexed with ``argus-quarry archives
-index``; slices of it land through the shared ingest pipeline.
+index``; slices of it land through the shared ingest pipeline. The archive dirs are
+only ever read (mount them ``:ro``); everything archives write goes under ``$QUARRY_HOME``.
 """
 
 from __future__ import annotations
