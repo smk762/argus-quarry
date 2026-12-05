@@ -38,16 +38,22 @@ def _open_reader(config):
     """Open the pool for a read-only command, tolerating a `:ro` $QUARRY_HOME.
 
     `list`/`stats`/`export`/`verify` never write, so they must not fail just
-    because the pool is mounted read-only (issue #5). Falls back to a normal
-    read-write open when no read-only mode works, which keeps the fresh-pool
-    behaviour (an absent DB is created and reported as empty).
+    because the pool is mounted read-only (issue #5). Only an absent DB falls
+    back to a normal open (the fresh-pool behaviour: created and reported as
+    empty). A DB that exists but can't be read safely (``ProvenanceUnavailable``:
+    locked, or an un-checkpointed WAL on a read-only mount) is an error, never a
+    read-write open: that would migrate or checkpoint a pool the read path must
+    not change (DESIGN.md section 9, issue #87).
     """
     from argus_quarry.store import ProvenanceStore, ProvenanceUnavailable
 
     try:
         return ProvenanceStore.open_readable(config.db_path)
-    except (OSError, ProvenanceUnavailable):
+    except FileNotFoundError:
         return ProvenanceStore(config.db_path)
+    except ProvenanceUnavailable as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1) from exc
 
 
 def _harvest_records(config, net, sources: list[str], subjects, per_subject_limit: int):

@@ -37,6 +37,31 @@ def test_stats_on_empty_db(tmp_path, monkeypatch):
     assert "Photographs:" in result.stdout
 
 
+def test_a_pool_that_cant_be_read_safely_is_an_error_not_a_read_write_open(tmp_path, monkeypatch):
+    """Issue #87: `ProvenanceUnavailable` (locked, or a hot WAL on a :ro mount) must not fall back to read-write."""
+    from argus_quarry.store import ProvenanceStore, ProvenanceUnavailable
+
+    _landed_pool(tmp_path / "quarry")
+    monkeypatch.setenv("QUARRY_HOME", str(tmp_path / "quarry"))
+    opened: list[str] = []
+    real_init = ProvenanceStore.__init__
+
+    def _spy(self, db_path, **kw):
+        real_init(self, db_path, **kw)
+        opened.append(self.open_mode)
+
+    def _unavailable(cls, db_path):
+        raise ProvenanceUnavailable("has an un-checkpointed WAL")
+
+    monkeypatch.setattr(ProvenanceStore, "__init__", _spy)
+    monkeypatch.setattr(ProvenanceStore, "open_readable", classmethod(_unavailable))
+    for cmd in (["stats"], ["list"], ["verify"]):
+        result = runner.invoke(app, cmd)
+        assert result.exit_code == 1, (cmd, result.output)
+        assert "un-checkpointed WAL" in result.output
+    assert "read_write" not in opened, f"read path opened read-write: {opened}"
+
+
 def _landed_pool(home):
     """A pool with one landed photo, its file then overwritten with other (valid) image bytes."""
     from conftest import FakeNet, make_image_bytes, make_record
