@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [dev, main]
 
+# Every job reads the repo and nothing more (the npm install, the dh-shared fetch and the external suite-rules
+# workflow included); a job that ever needs to write gets it on that job alone.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

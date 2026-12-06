@@ -23,10 +23,12 @@ permissions:
 
 jobs:
   deploy:
-    # A pull request's CI run never deploys.
+    # A pull request's CI run never deploys, and a manual dispatch deploys only dev or a release tag: never a
+    # feature branch's unreviewed code (with the build's secrets) to the public staging host.
     if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')) &&
+      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # On the job, so a skipped run never cancels a deploy.

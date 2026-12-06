@@ -43,4 +43,24 @@ describe("opsecHits", () => {
     expect(run.signal).toBeNull();
     expect(JSON.parse(run.stdout)).toEqual(["denylisted term"]);
   });
+
+  it("refuses an IPv4 address glued to a word, and leaves longer dotted numbers alone", () => {
+    expect(kinds("host192.168.1.5 ip_10.0.0.7 x169.254.0.9 n100.64.0.1")).toEqual([
+      "private IPv4 address",
+      "private IPv4 address",
+      "link-local IPv4 address",
+      "shared-address-space IPv4 address",
+    ]);
+    expect(kinds("version 1.10.0.0.1 and 10.0.0.1.5 and 210.0.0.1")).toEqual([]);
+    expect(kinds("ends a sentence: 10.0.0.7.")).toEqual(["private IPv4 address"]);
+  });
+
+  it("still finds an email address, and scans a long run without an @ in linear time", () => {
+    expect(kinds("mail someone.else+tag@example.org now")).toEqual(["email address"]);
+    // In a child with a deadline: the old pattern took ~5 s on 80k chars like these (quadratic backtracking).
+    const script = `import(${JSON.stringify(OPSEC)}).then((m) => console.log(JSON.stringify(m.opsecHits("a.".repeat(200000)).length)))`;
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 3000 });
+    expect(run.signal).toBeNull();
+    expect(JSON.parse(run.stdout)).toBe(0);
+  });
 });

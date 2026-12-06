@@ -155,6 +155,48 @@ describe("check-static", () => {
     expect(stderr).toContain("loads from another origin");
   });
 
+  it("checks an uppercase .HTML or a .htm page like any other", () => {
+    for (const name of ["PAGE.HTML", "old.htm"]) {
+      const out = exportWith();
+      writeFileSync(join(out, name), '<html><head></head><body><img src="https://cdn.example.org/x.png"></body></html>');
+      const { ok, stderr } = check(out);
+      expect(ok).toBe(false);
+      expect(stderr).toContain(`${name} has no CSP <meta>`);
+      expect(stderr).toContain(`${name} loads from another origin`);
+    }
+  });
+
+  it.each([
+    ["a markdown file", "notes.md"],
+    ["a CSV", "data/export.csv"],
+    ["a YAML file", "config.yml"],
+    ["an extensionless file", "LICENSE"],
+  ])("refuses a private path in %s, not only in known text formats", (_, path) => {
+    const out = exportWith();
+    mkdirSync(join(out, path, ".."), { recursive: true });
+    writeFileSync(join(out, path), "built from /home/alice/quarry\n");
+    const { ok, stderr } = check(out);
+    expect(ok).toBe(false);
+    expect(stderr).toContain(`${path}:1: home directory path`);
+  });
+
+  it("refuses a meta refresh to another origin, and passes one to this site", () => {
+    const remote = check(exportWith("", CANONICAL("/") + '<meta http-equiv="refresh" content="0; url=https://example.org/">'));
+    expect(remote.ok).toBe(false);
+    expect(remote.stderr).toContain("<meta refresh url=https://example.org/>");
+    expect(check(exportWith("", CANONICAL("/") + '<meta http-equiv="Refresh" content="5;URL=/records/">'))).toEqual({ ok: true, stderr: "" });
+  });
+
+  it("reports a malformed tape record as a problem instead of crashing", () => {
+    const out = exportWith();
+    writeFileSync(join(out, "tape", "tape.json"), JSON.stringify({ records: [{ id: "abc", verdict: "landed" }, null] }));
+    const { ok, stderr } = check(out);
+    expect(ok).toBe(false);
+    expect(stderr).toContain('tape record "abc" has no licence');
+    expect(stderr).toContain("tape record null has no id, verdict, licence");
+    expect(stderr).not.toContain("TypeError");
+  });
+
   it("refuses an email address in _headers", () => {
     const out = exportWith();
     writeFileSync(join(out, "_headers"), "/*\n  X-Contact: someone@example.org\n");
