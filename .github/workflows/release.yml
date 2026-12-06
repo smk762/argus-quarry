@@ -108,7 +108,7 @@ jobs:
       # the 0.2.0 tags shipped without the [server] extra and would have failed
       # here (issue #3). Only then push; the second build is a cache hit.
       - name: Build image locally for smoke test
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
@@ -141,7 +141,7 @@ jobs:
         run: |
           uid=$(docker run --rm --entrypoint id argus-quarry:smoke -u)
           test "$uid" = "10001" || { echo "::error::image must run as non-root uid 10001, got '$uid'"; exit 1; }
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
