@@ -30,6 +30,12 @@ describe("opsecHits", () => {
     expect(kinds("C:\\Program Files\\app and https://example.org/users/1")).toEqual([]);
   });
 
+  it("reports a denylist hit on its own line when text before it grows on lowercasing", () => {
+    // "İ" lowercases to two code units: an index into the lowercased text runs past the term in the original.
+    const text = `${"İ".repeat(20)}\nsecret\n\n\n\n\n`;
+    expect(opsecHits(text, ["SECRET"])).toEqual([{ kind: "denylisted term", match: "(withheld)", line: 2 }]);
+  });
+
   it("skips an empty or blank denylist term instead of looping forever", () => {
     // In a child with a deadline: a gate that loops would hang this runner, not fail it.
     const script = `import(${JSON.stringify(OPSEC)}).then((m) => console.log(JSON.stringify(m.opsecHits("hello secret world", ["", "   ", "SECRET"]).map((h) => h.kind))))`;

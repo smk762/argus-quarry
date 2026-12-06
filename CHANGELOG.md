@@ -31,6 +31,10 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- `scripts/film_digital_set.py` escapes the index path it ATTACHes (a quote in it broke the statement) and binds the excluded collections as parameters.
+- The hosted demo's post-build check scans every published text file (stylesheets, JS chunks, RSC payloads, `_headers`), not only pages and the tape, for paths, private addresses and emails, and refuses a stylesheet's remote `url()` or `@import`. A denylist hit reports its real line even when earlier text changes length on lowercasing.
+- CI, release and pages workflows pin every third-party action to a commit SHA.
+- The two non-security SHA-1 uses (a download's temp-file name, the demo tape's record ids) are marked `usedforsecurity=False`; their output is unchanged.
 - `scripts/record_tape.py record --fresh` loads the subjects file and checks the config before it deletes the old pool, so a bad `--subjects` no longer costs the earlier recording.
 - The demo's opsec gate refuses Windows and WSL home-directory paths (`C:\Users\alice`, `c:/users/alice`, `\\wsl$\Ubuntu\home\alice`), not just POSIX ones.
 - `scripts/film_digital_set.py` passes the `--scores` path to DuckDB as a bound parameter, so a path with a quote in it no longer breaks the query.

@@ -215,8 +215,10 @@ class IngestEngine:
 
         candidates = self._candidates(record)
         for n, (url, rate_source) in enumerate(candidates, start=1):
-            # One temp file per candidate: a mirror must never resume another host's partial.
-            tmp = self.config.cache_dir / f"{record.source}-{hashlib.sha1(url.encode()).hexdigest()}{_ext_for(url)}"
+            # One temp file per candidate: a mirror must never resume another host's partial. The hash
+            # only names the file (stable across versions so a partial resumes), never vouches for it.
+            url_key = hashlib.sha1(url.encode(), usedforsecurity=False).hexdigest()
+            tmp = self.config.cache_dir / f"{record.source}-{url_key}{_ext_for(url)}"
             try:
                 self.net.download(url, tmp, source=rate_source, max_bytes=self.config.max_file_bytes or None)
             except SizeCapExceeded as exc:

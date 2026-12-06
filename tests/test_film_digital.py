@@ -291,3 +291,28 @@ def test_worst_case_agreement_uses_the_real_reference_labels(tmp_path):
     assert got["precision_2000_now"]["conf>=0.7"]["digital_share"] == 0.5  # the uncovered item counted as film
     agreement = got["agreement"]["rater.json"]
     assert agreement["compared"] == 1 and agreement["agree"] == 1  # item #1 was never a reference label
+
+
+def test_draw_reads_an_index_whose_path_has_a_quote_and_leaves_out_excluded_collections(tmp_path):
+    import duckdb
+
+    from argus_quarry.archives.base import sql_path
+
+    root = tmp_path / "o'brien"  # a quote in the path must not break (or escape) the ATTACH literal
+    root.mkdir()
+    index = root / "pd12m.duckdb"
+    with duckdb.connect(str(index)) as con:
+        con.execute("CREATE TABLE items (pos BIGINT, id VARCHAR, url VARCHAR, collection VARCHAR, tone VARCHAR)")
+        con.execute(
+            "INSERT INTO items VALUES (0, 'a', 'u0', 'Flickr', 'color'), (1, 'b', 'u1', 'iNaturalist', 'color'),"
+            " (2, 'c', 'u2', 'Flickr', 'bw')"
+        )
+    scores = root / "pd12m.era.parquet"
+    era = fds.ze.ERAS.index("2000-now")
+    duckdb.execute(
+        f"COPY (SELECT range AS pos, {era} AS era, 0.9 AS era_conf, 0 AS kind, 0.9 AS kind_conf FROM range(3))"
+        f" TO {sql_path(scores)} (FORMAT parquet)"
+    )
+    rows, population = fds.draw(index, scores, seed=1)
+    assert [r["id"] for r in rows] == ["a"]
+    assert population == {"2000-now|ge0.7": 1}

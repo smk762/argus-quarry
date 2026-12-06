@@ -97,7 +97,9 @@ def verdict_for(entry: dict) -> str:
 
 
 def record_id(entry: dict) -> str:
-    return hashlib.sha1((entry.get("source_url") or entry["remote_url"]).encode()).hexdigest()[:10]
+    # A short display id, not a security check: sha1 keeps the ids the published tape already carries.
+    key = (entry.get("source_url") or entry["remote_url"]).encode()
+    return hashlib.sha1(key, usedforsecurity=False).hexdigest()[:10]
 
 
 def _mp(width: int | None, height: int | None) -> str:

@@ -61,4 +61,41 @@ describe("check-static", () => {
     expect(ok).toBe(false);
     expect(stderr).toContain("loads from another origin");
   });
+
+  it.each([
+    ["a stylesheet url()", "_next/static/css/app.css", "body{background:url(https://upload.wikimedia.org/b.jpg)}"],
+    ["a stylesheet string @import", "_next/static/css/app.css", '@import "https://fonts.example.org/f.css";'],
+    ["a <style> block string @import", null, "<style>@import '//fonts.example.org/f.css';</style>"],
+  ])("refuses %s from another origin", (_, path, text) => {
+    const out = path ? exportWith() : exportWith(text);
+    if (path) {
+      mkdirSync(join(out, path, ".."), { recursive: true });
+      writeFileSync(join(out, path), text);
+    }
+    const { ok, stderr } = check(out);
+    expect(ok).toBe(false);
+    expect(stderr).toContain("loads from another origin");
+  });
+
+  it.each([
+    ["a JS chunk", "_next/static/chunks/main.js", 'const root="/home/alice/quarry";'],
+    ["a stylesheet", "_next/static/css/app.css", "/* built on 192.168.1.20 */"],
+    ["an RSC payload", "__next._full.txt", '0:{"by":"someone@example.org"}'],
+    ["a data file", "data/extra.json", '{"dir":"/srv/quarry"}'],
+  ])("refuses a private path or address in %s, not only in pages and the tape", (_, path, text) => {
+    const out = exportWith();
+    mkdirSync(join(out, path, ".."), { recursive: true });
+    writeFileSync(join(out, path), text);
+    const { ok, stderr } = check(out);
+    expect(ok).toBe(false);
+    expect(stderr).toContain(path);
+  });
+
+  it("refuses an email address in _headers", () => {
+    const out = exportWith();
+    writeFileSync(join(out, "_headers"), "/*\n  X-Contact: someone@example.org\n");
+    const { ok, stderr } = check(out);
+    expect(ok).toBe(false);
+    expect(stderr).toContain("_headers:2: email address");
+  });
 });

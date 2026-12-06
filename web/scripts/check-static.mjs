@@ -2,12 +2,14 @@
 // must not.
 //
 //   - every page carries the hash-based CSP <meta>, and _headers is there for the host
-//   - no page loads anything from another origin (no <img>, <script> or <link> to Commons or anywhere else)
+//   - no page or stylesheet loads anything from another origin (no <img>, <script>, <link>, url() or @import to
+//     Commons or anywhere else)
 //   - the tape is in the export, with no identity record
 //   - an image file exists only for a record that landed with a PD or CC0 licence, every such record has its file,
 //     and there is no other file under tape/ (so nothing of a quarantined or excluded candidate can be fetched)
 //   - every record has its own page
-//   - no home or server path, private address or email address in the tape or any page
+//   - no home or server path, private address or email address in any published text file (pages, the tape,
+//     stylesheets, scripts, data payloads, _headers)
 //   - the whole export stays small (Cloudflare Pages caps a file at 25 MiB; this site aims under 30 MB in all)
 //
 //   node scripts/check-static.mjs [outDir]   (run by `npm run build`)
@@ -36,16 +38,26 @@ const REMOTE = /^\s*(?:(?!data:|blob:)[a-z][\w+.-]*:|\/\/)/i;
 const TAG = /<([a-z][\w-]*)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
 const ATTR = /([^\s"'>\/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/gi;
+// `@import "x.css"`: the string form, which CSS_URL does not see (`@import url(...)` it does).
+const CSS_IMPORT = /@import\s+(?:"([^"]*)"|'([^']*)')/gi;
+// Every file in the export a browser or host reads as text: each is scanned for what must not be published.
+const TEXT_FILE = /(?:\.(?:html?|css|m?js|json|txt|map|svg|xml|webmanifest)|(?:^|[\\/])_(?:headers|redirects))$/i;
 // Attributes that make the browser fetch something. `href` counts everywhere but a plain link out (<a>, <area>).
 const LOADS = new Set(["src", "href", "xlink:href", "poster", "data", "background"]);
 const SRCSETS = new Set(["srcset", "imagesrcset"]);
 
+/** Every url() or string @import in a stylesheet's `text` that loads from another origin. */
+function foreignCss(where, text) {
+  const found = [];
+  for (const m of text.matchAll(CSS_URL)) if (REMOTE.test(m[1] ?? m[2] ?? m[3])) found.push(`${where} url(${m[1] ?? m[2] ?? m[3]})`);
+  for (const m of text.matchAll(CSS_IMPORT)) if (REMOTE.test(m[1] ?? m[2])) found.push(`${where} @import ${m[1] ?? m[2]}`);
+  return found;
+}
+
 /** Every URL in `html` the page would load from another origin, as `<tag attr=url>` strings. */
 function foreignLoads(html) {
   const found = [];
-  const css = (where, text) => {
-    for (const m of text.matchAll(CSS_URL)) if (REMOTE.test(m[1] ?? m[2] ?? m[3])) found.push(`${where} url(${m[1] ?? m[2] ?? m[3]})`);
-  };
+  const css = (where, text) => found.push(...foreignCss(where, text));
   for (const [, rawName, attrs] of html.matchAll(TAG)) {
     const tag = rawName.toLowerCase();
     for (const m of attrs.matchAll(ATTR)) {
@@ -70,7 +82,16 @@ for (const file of files.filter((f) => f.endsWith(".html"))) {
   const html = readFileSync(file, "utf8");
   if (!html.includes('http-equiv="Content-Security-Policy"')) problems.push(`${file} has no CSP <meta>`);
   for (const load of foreignLoads(html)) problems.push(`${file} loads from another origin: ${load.slice(0, 120)}`);
-  for (const hit of opsecHits(html, denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
+}
+for (const file of files.filter((f) => f.toLowerCase().endsWith(".css") && !lstatSync(f).isSymbolicLink())) {
+  for (const load of foreignCss("", readFileSync(file, "utf8"))) {
+    problems.push(`${file} loads from another origin:${load.slice(0, 120)}`);
+  }
+}
+// Pages, the tape, stylesheets, JS chunks, RSC payloads and _headers alike: a path or address baked into any of them
+// is published whatever the CSP blocks.
+for (const file of files.filter((f) => TEXT_FILE.test(relative(out, f)) && !lstatSync(f).isSymbolicLink())) {
+  for (const hit of opsecHits(readFileSync(file, "utf8"), denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
 }
 if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");
 
@@ -96,7 +117,6 @@ else {
     const rel = relative(root, path);
     if (!listed.has(rel)) problems.push(`tape/${rel} is on disk but no cleared record lists it`);
   }
-  for (const hit of opsecHits(text, denylist)) problems.push(`${tapeJson}:${hit.line}: ${hit.kind} (${hit.match})`);
 }
 
 const MiB = 1024 * 1024;

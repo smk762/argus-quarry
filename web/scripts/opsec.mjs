@@ -33,10 +33,12 @@ export function denylistFromEnv(env = process.env) {
  */
 export function opsecHits(text, denylist = []) {
   const hits = [];
-  const lineOf = (index) => text.slice(0, index).split("\n").length;
+  const lineIn = (source, index) => source.slice(0, index).split("\n").length;
   for (const [kind, pattern] of PATTERNS) {
-    for (const found of text.matchAll(pattern)) hits.push({ kind, match: found[0], line: lineOf(found.index) });
+    for (const found of text.matchAll(pattern)) hits.push({ kind, match: found[0], line: lineIn(text, found.index) });
   }
+  // Lowercasing can change a string's length ("İ" becomes two code units), so a denylist index is an index into
+  // `lower`, and its line is counted there; newlines are never touched by it.
   const lower = text.toLowerCase();
   for (const raw of denylist) {
     const term = raw.trim().toLowerCase();
@@ -45,7 +47,7 @@ export function opsecHits(text, denylist = []) {
     for (;;) {
       const index = lower.indexOf(term, from);
       if (index < 0) break;
-      hits.push({ kind: "denylisted term", match: "(withheld)", line: lineOf(index) });
+      hits.push({ kind: "denylisted term", match: "(withheld)", line: lineIn(lower, index) });
       from = index + term.length;
     }
   }
