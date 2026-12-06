@@ -33,13 +33,52 @@ for (const file of files) if (lstatSync(file).isSymbolicLink()) problems.push(`$
 const denylist = denylistFromEnv();
 const ACCEPTED = new Set(["PD", "CC0"]);
 
-// Another origin: protocol-relative or with a scheme other than data:/blob: (a page-relative path has neither).
-const REMOTE = /^\s*(?:(?!data:|blob:)[a-z][\w+.-]*:|\/\/)/i;
+// Another origin: protocol-relative or with a scheme other than data:/blob: (a page-relative path has neither). Leading
+// C0 controls and spaces are what a browser strips before parsing a URL; `\` reads as `/` in an http(s) URL.
+const REMOTE_URL = /^[\x00-\x20]*(?:(?!data:|blob:)[a-z][\w+.-]*:|[\\/]{2})/i;
+// A browser removes ASCII tab and newline anywhere in a URL before it parses it ("ht\ttps://" is "https://").
+const isRemote = (url) => REMOTE_URL.test(String(url).replace(/[\t\n\r]/g, ""));
+// Named character references a URL could hide behind; the numeric forms (&#104; &#x68;) are decoded generally.
+const NAMED_REFS = { amp: "&", colon: ":", sol: "/", bsol: "\\", Tab: "\t", NewLine: "\n", period: ".", quot: '"', apos: "'", lt: "<", gt: ">", lpar: "(", rpar: ")", num: "#", nbsp: "\u00a0" };
+/** An attribute value as the browser reads it: character references decoded (`&#104;ttps:` is `https:`). */
+const decodeHtml = (value) =>
+  value.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));?/gi, (ref, hex, dec, name) => {
+    if (hex || dec) {
+      const code = parseInt(hex ?? dec, hex ? 16 : 10);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd";
+    }
+    return Object.hasOwn(NAMED_REFS, name) ? NAMED_REFS[name] : ref;
+  });
+/** A CSS token as the browser reads it: escapes decoded (`\68 ttps:` and `h\ttps:` are `https:`). */
+const decodeCss = (value) =>
+  value.replace(/\\(?:([0-9a-f]{1,6})[ \t\n\r\f]?|([^\n0-9a-f]))/gi, (_, hex, ch) =>
+    hex ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff) || 0xfffd) : ch,
+  );
+/** A JS string literal's escapes decoded (`"\x68ttps:"` and `"\u0068ttps:"` are `"https:"`). */
+const decodeJs = (value) =>
+  value.replace(/\\(?:x([0-9a-f]{2})|u\{([0-9a-f]+)\}|u([0-9a-f]{4})|(.))/gis, (_, x, ub, u, ch) =>
+    x || ub || u ? String.fromCodePoint(Math.min(parseInt(x ?? ub ?? u, 16), 0x10ffff)) : ch,
+  );
 const TAG = /<([a-z][\w-]*)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
 const ATTR = /([^\s"'>\/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
-const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/gi;
+// An unquoted url() may hold escapes, and a hex escape may end in the one space it swallows (`url(\68 ttps:...)`).
+const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|((?:\\[0-9a-f]{1,6}[ \t\n\r\f]?|\\[^\n0-9a-f]|[^)\s\\])*))\s*\)/gi;
 // `@import "x.css"`: the string form, which CSS_URL does not see (`@import url(...)` it does).
 const CSS_IMPORT = /@import\s+(?:"([^"]*)"|'([^']*)')/gi;
+// Inline scripts: the body of every <script> without a src (a src= one is an attribute load, checked as such).
+const INLINE_SCRIPT = /<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi;
+// What an inline script would load, by the call or assignment that loads it, with a string-literal URL. A URL that is
+// only mentioned (a link in the RSC payload) loads nothing and is not matched; one built at runtime is the CSP's to
+// stop. `import x from "..."` and `import "..."` count as well as `import("...")`.
+const STR = String.raw`(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|\x60((?:[^\x60\\$]|\\.)*)\x60)`;
+const SCRIPT_LOADS = [
+  new RegExp(String.raw`\b(?:fetch|import|importScripts|sendBeacon|new\s+(?:Worker|SharedWorker|EventSource|WebSocket))\s*\(\s*${STR}`, "g"),
+  new RegExp(String.raw`\.open\s*\(\s*${STR}\s*,\s*${STR}`, "g"), // XMLHttpRequest: method, then URL
+  new RegExp(String.raw`\bimport\s*(?:[\w*{}\s,$]+?\s*from\s*)?${STR}`, "g"),
+  new RegExp(String.raw`\.(?:src|srcset|data|poster|background)\s*=\s*${STR}`, "g"),
+  new RegExp(String.raw`\.setAttribute\s*\(\s*["'\x60](?:src|srcset|href|data|poster|background)["'\x60]\s*,\s*${STR}`, "g"),
+];
+const DOCUMENT_WRITE = new RegExp(String.raw`\bdocument\.write(?:ln)?\s*\(\s*${STR}`, "g");
 // Every file in the export a browser or host reads as text: each is scanned for what must not be published.
 const TEXT_FILE = /(?:\.(?:html?|css|m?js|json|txt|map|svg|xml|webmanifest)|(?:^|[\\/])_(?:headers|redirects))$/i;
 // Attributes that make the browser fetch something. `href` counts everywhere but a plain link out (<a>, <area>).
@@ -49,8 +88,24 @@ const SRCSETS = new Set(["srcset", "imagesrcset"]);
 /** Every url() or string @import in a stylesheet's `text` that loads from another origin. */
 function foreignCss(where, text) {
   const found = [];
-  for (const m of text.matchAll(CSS_URL)) if (REMOTE.test(m[1] ?? m[2] ?? m[3])) found.push(`${where} url(${m[1] ?? m[2] ?? m[3]})`);
-  for (const m of text.matchAll(CSS_IMPORT)) if (REMOTE.test(m[1] ?? m[2])) found.push(`${where} @import ${m[1] ?? m[2]}`);
+  for (const m of text.matchAll(CSS_URL)) if (isRemote(decodeCss(m[1] ?? m[2] ?? m[3]))) found.push(`${where} url(${m[1] ?? m[2] ?? m[3]})`);
+  for (const m of text.matchAll(CSS_IMPORT)) if (isRemote(decodeCss(m[1] ?? m[2]))) found.push(`${where} @import ${m[1] ?? m[2]}`);
+  return found;
+}
+
+/** Every string-literal URL an inline script's `body` would load from another origin. */
+function foreignScript(body) {
+  const found = [];
+  const literal = (m) => {
+    const groups = m.slice(1).filter((g) => g !== undefined);
+    return decodeJs(groups[groups.length - 1]); // the URL is the last literal (XHR open names its method first)
+  };
+  for (const pattern of SCRIPT_LOADS) {
+    for (const m of body.matchAll(pattern)) if (isRemote(literal(m))) found.push(`<script> ${m[0].slice(0, 100)}`);
+  }
+  for (const m of body.matchAll(DOCUMENT_WRITE)) {
+    for (const load of foreignLoads(literal(m))) found.push(`<script> document.write ${load}`);
+  }
   return found;
 }
 
@@ -62,19 +117,20 @@ function foreignLoads(html) {
     const tag = rawName.toLowerCase();
     for (const m of attrs.matchAll(ATTR)) {
       const name = m[1].toLowerCase();
-      const value = m[2] ?? m[3] ?? m[4];
+      const value = decodeHtml(m[2] ?? m[3] ?? m[4]);
       if (name === "style") css(`<${tag} style>`, value);
       else if (SRCSETS.has(name)) {
         for (const candidate of value.split(",")) {
           const url = candidate.trim().split(/\s+/)[0];
-          if (url && REMOTE.test(url)) found.push(`<${tag} ${name}=${url}>`);
+          if (url && isRemote(url)) found.push(`<${tag} ${name}=${url}>`);
         }
-      } else if (LOADS.has(name) && !(name === "href" && (tag === "a" || tag === "area")) && REMOTE.test(value)) {
+      } else if (LOADS.has(name) && !(name === "href" && (tag === "a" || tag === "area")) && isRemote(value)) {
         found.push(`<${tag} ${name}=${value}>`);
       }
     }
   }
   for (const [, body] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) css("<style>", body);
+  for (const [, body] of html.matchAll(INLINE_SCRIPT)) found.push(...foreignScript(body));
   return found;
 }
 

@@ -39,6 +39,22 @@ def test_a_label_without_a_separator_is_era_unavailable_not_an_index_error():
         ze.PromptSet(labels, matrix, np.zeros(len(labels), np.float32), 100.0)
 
 
+@pytest.mark.parametrize(
+    ("labels", "matrix", "bias", "match"),
+    [
+        ([], np.zeros((0, DIM), np.float32), np.zeros(0, np.float32), "no labels"),
+        (LABELS, np.eye(len(LABELS), DIM, dtype=np.float32), np.zeros(1, np.float32), "bias"),
+        (LABELS, np.eye(len(LABELS), DIM, dtype=np.float32), np.zeros((1, len(LABELS)), np.float32), "bias"),
+        (LABELS, np.eye(len(LABELS) - 1, DIM, dtype=np.float32), np.zeros(len(LABELS), np.float32), "matrix"),
+        (LABELS, np.zeros(DIM, np.float32), np.zeros(len(LABELS), np.float32), "matrix"),
+    ],
+    ids=["empty", "bias-of-one", "bias-2d", "matrix-short", "matrix-1d"],
+)
+def test_a_prompt_set_whose_shapes_dont_match_its_labels_is_era_unavailable(labels, matrix, bias, match):
+    with pytest.raises(ze.EraUnavailable, match=match):
+        ze.PromptSet(labels, matrix, bias, 100.0)
+
+
 def _label_of(i: int) -> str:
     return LABELS[i % len(LABELS)]
 

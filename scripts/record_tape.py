@@ -151,7 +151,14 @@ def _versions() -> dict:
 def _thumb(src: Path, dest: Path) -> dict:
     dest.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(src) as im:
-        im = ImageOps.exif_transpose(im).convert("RGB")  # as displayed, not as stored
+        im = ImageOps.exif_transpose(im)  # as displayed, not as stored
+        if im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info):
+            # convert("RGB") keeps whatever colour sits under a transparent pixel (often black): composite on white.
+            rgba = im.convert("RGBA")
+            im = Image.new("RGB", rgba.size, (255, 255, 255))
+            im.paste(rgba, mask=rgba.getchannel("A"))
+        else:
+            im = im.convert("RGB")
         im.thumbnail((THUMB_PX, THUMB_PX), Image.LANCZOS)
         im.save(dest, "WEBP", quality=78, method=6)
         return {"width": im.width, "height": im.height}

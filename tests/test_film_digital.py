@@ -316,3 +316,89 @@ def test_draw_reads_an_index_whose_path_has_a_quote_and_leaves_out_excluded_coll
     rows, population = fds.draw(index, scores, seed=1)
     assert [r["id"] for r in rows] == ["a"]
     assert population == {"2000-now|ge0.7": 1}
+
+
+def test_a_stratum_that_drew_no_candidates_is_reported_short_by_its_whole_quota():
+    kept = {f"2000-now|{b}": [{}] * fds.QUOTA["2000-now"] for b, _lo, _hi in fds.BANDS}
+    kept["1980-1999|ge0.7"] = [{}] * (fds.QUOTA["1980-1999"] - 1)  # one short; the other 1980-1999 bands drew nothing
+    assert fds.shortfall(kept) == {
+        "1980-1999|lt0.5": fds.QUOTA["1980-1999"],
+        "1980-1999|0.5-0.7": fds.QUOTA["1980-1999"],
+        "1980-1999|ge0.7": 1,
+    }
+
+
+def _run_sample(tmp_path, monkeypatch, candidates, blobs):
+    """cmd_sample over `candidates`, downloading from `blobs` (url -> bytes); returns (thumbs dir, sample.json)."""
+    monkeypatch.setattr(fds, "draw", lambda *_a, **_k: (candidates, {"2000-now|ge0.7": 10}))
+
+    class _Count:
+        def fetchone(self):
+            return (0,)
+
+    monkeypatch.setattr(fds.duckdb, "execute", lambda *_a, **_k: _Count())
+
+    class _Net:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return None
+
+        def download(self, url, dest, **_k):
+            dest.write_bytes(blobs[url])
+
+    monkeypatch.setattr("argus_quarry.net.NetClient", lambda _config: _Net())
+    monkeypatch.setenv("QUARRY_HOME", str(tmp_path / "q"))
+    thumbs = tmp_path / "thumbs"
+    out = tmp_path / "sample.json"
+    args = type(
+        "A", (), {"index": tmp_path / "idx", "scores": tmp_path / "s.parquet", "seed": 1, "thumbs": thumbs, "out": out}
+    )
+    fds.cmd_sample(args)
+    return thumbs, json.loads(out.read_text())
+
+
+def _colour_jpeg(tmp_path) -> bytes:
+    from PIL import Image
+
+    path = tmp_path / "colour.jpg"
+    Image.new("RGB", (8, 8), (200, 30, 30)).save(path)
+    return path.read_bytes()
+
+
+def test_an_id_that_would_leave_the_thumbs_dir_is_skipped(tmp_path, monkeypatch):
+    c = {"url": "https://x/c", "clip_era": "2000-now", "band": "ge0.7", "collection": "c"}
+    candidates = [{**c, "id": "../escape"}, {**c, "id": ".hidden"}, {**c, "id": "ok_1"}]
+    thumbs, sample = _run_sample(tmp_path, monkeypatch, candidates, {"https://x/c": _colour_jpeg(tmp_path)})
+    assert [it["id"] for it in sample["items"]] == ["ok_1"]
+    assert sample["rejected"]["unreadable"] == 2
+    assert not (tmp_path / "escape.jpg").exists() and not (thumbs / ".hidden.jpg").exists()
+
+
+def test_a_broken_cached_thumb_is_dropped_so_the_next_run_rebuilds_it(tmp_path, monkeypatch):
+    c = {"id": "a", "url": "https://x/a", "clip_era": "2000-now", "band": "ge0.7", "collection": "c"}
+    blobs = {"https://x/a": _colour_jpeg(tmp_path)}
+    (tmp_path / "thumbs").mkdir()
+    (tmp_path / "thumbs" / "a.jpg").write_bytes(b"\xff\xd8 truncated")
+    thumbs, sample = _run_sample(tmp_path, monkeypatch, [c], blobs)
+    assert sample["items"] == [] and not (thumbs / "a.jpg").exists()
+    thumbs, sample = _run_sample(tmp_path, monkeypatch, [c], blobs)
+    assert [it["id"] for it in sample["items"]] == ["a"] and (thumbs / "a.jpg").is_file()
+
+
+def test_a_thumbnail_that_fails_to_save_leaves_no_file_behind(tmp_path, monkeypatch):
+    from PIL import Image
+
+    src = tmp_path / "src.jpg"
+    Image.new("RGB", (40, 20), (180, 20, 20)).save(src)
+    dest = tmp_path / "thumb.jpg"
+
+    def _fail(self, fp, *_a, **_k):
+        Path(fp).write_bytes(b"\xff\xd8 half")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Image.Image, "save", _fail)
+    with pytest.raises(OSError):
+        fds.thumbnail(src, dest)
+    assert list(tmp_path.iterdir()) == [src]

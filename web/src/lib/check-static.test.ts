@@ -37,6 +37,16 @@ describe("check-static", () => {
     expect(r).toEqual({ ok: true, stderr: "" });
   });
 
+  it("passes inline scripts that only mention another origin, or load from their own", () => {
+    const html =
+      '<script>self.__next_f.push([1,"{\\"href\\":\\"https://github.com/x\\"}"])</script>' +
+      "<script>fetch('/tape/tape.json'); import('./m.js'); new Image().src = 'thumbs/a.webp';</script>" +
+      '<script>if(self.trustedTypes)trustedTypes.createPolicy("default",{createScriptURL(s){const u=new URL(s,location.href);return u}})</script>' +
+      '<img src="tape/thumbs/a&#46;webp" alt="&amp; more">';
+    const r = check(exportWith(html));
+    expect(r).toEqual({ ok: true, stderr: "" });
+  });
+
   it("refuses a symlink under tape/, whatever it points at", () => {
     const out = exportWith();
     const secret = join(out, "..", `${out.split("/").pop()}-secret.webp`);
@@ -56,6 +66,25 @@ describe("check-static", () => {
     ["an object data", '<object data="https://example.org/x.svg"></object>'],
     ["an inline style url()", '<div style="background:url(https://upload.wikimedia.org/b.jpg)"></div>'],
     ["a <style> block url()", "<style>body{background:url('//upload.wikimedia.org/b.jpg')}</style>"],
+    // What the browser decodes before it loads: character references, tab/newline inside the URL, CSS escapes.
+    ["a src behind a numeric character reference", '<img src="&#104;ttps://upload.wikimedia.org/b.jpg">'],
+    ["a src behind a hex reference and &colon;", '<img src="&#x68;ttps&colon;//upload.wikimedia.org/b.jpg">'],
+    ["a src split by a tab", '<img src="ht\ttps://upload.wikimedia.org/b.jpg">'],
+    ["a src split by a newline", '<img src="https:/\n/upload.wikimedia.org/b.jpg">'],
+    ["a src after a leading control character", '<img src="\u0001//upload.wikimedia.org/b.jpg">'],
+    ["a srcset candidate behind a reference", '<img srcset="a.webp 1x, &#104;ttps://upload.wikimedia.org/b.jpg 2x">'],
+    ["a style url() behind a reference", '<div style="background:url(&quot;https://upload.wikimedia.org/b.jpg&quot;)"></div>'],
+    ["a <style> url() behind a CSS escape", "<style>body{background:url(\\68 ttps://upload.wikimedia.org/b.jpg)}</style>"],
+    // Inline scripts, by what loads: fetch, dynamic and static import, Image().src, XHR, beacons, document.write.
+    ["an inline fetch()", '<script>fetch("https://api.example.org/x")</script>'],
+    ["an inline dynamic import()", "<script>import('//cdn.example.org/m.js')</script>"],
+    ["an inline static import", '<script type="module">import { a } from "https://cdn.example.org/m.js";</script>'],
+    ["an inline Image().src", "<script>new Image().src = `https://t.example.org/p.gif`</script>"],
+    ["an inline XMLHttpRequest", '<script>const x = new XMLHttpRequest(); x.open("GET", "https://api.example.org/x")</script>'],
+    ["an inline sendBeacon", "<script>navigator.sendBeacon('https://t.example.org/b')</script>"],
+    ["an inline setAttribute src", "<script>el.setAttribute('src', 'https://cdn.example.org/x.js')</script>"],
+    ["an inline document.write of a remote tag", "<script>document.write('<script src=\"https://cdn.example.org/x.js\"></scr' + 'ipt>')</script>"],
+    ["an inline fetch behind a JS escape", '<script>fetch("\\x68ttps://api.example.org/x")</script>'],
   ])("refuses %s from another origin", (_, html) => {
     const { ok, stderr } = check(exportWith(html));
     expect(ok).toBe(false);
