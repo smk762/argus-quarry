@@ -42,6 +42,8 @@ describe("check-static", () => {
     const html =
       '<script>self.__next_f.push([1,"{\\"href\\":\\"https://github.com/x\\"}"])</script>' +
       "<script>fetch('/tape/tape.json'); import('./m.js'); new Image().src = 'thumbs/a.webp';</script>" +
+      "<script>if (x) location.href = 'https://github.com/smk762/argus-quarry'; l.href = '/_next/static/a.css'</script>" +
+      "<style>a{background:image-set('a.png' 1x, url(b.png) 2x)}</style>" +
       '<script>if(self.trustedTypes)trustedTypes.createPolicy("default",{createScriptURL(s){const u=new URL(s,location.href);return u}})</script>' +
       '<img src="tape/thumbs/a&#46;webp" alt="&amp; more">';
     const r = check(exportWith(html));
@@ -85,6 +87,12 @@ describe("check-static", () => {
     ["an inline sendBeacon", "<script>navigator.sendBeacon('https://t.example.org/b')</script>"],
     ["an inline setAttribute src", "<script>el.setAttribute('src', 'https://cdn.example.org/x.js')</script>"],
     ["an inline document.write of a remote tag", "<script>document.write('<script src=\"https://cdn.example.org/x.js\"></scr' + 'ipt>')</script>"],
+    ["an inline <link> href", "<script>const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://cdn.example.org/x.css'</script>"],
+    ["an inline new Audio()", '<script>new Audio("https://cdn.example.org/a.mp3").play()</script>'],
+    ["a style image-set() string", '<div style="background-image:image-set(&quot;https://cdn.example.org/a.png&quot; 1x)"></div>'],
+    ["a <style> -webkit-image-set() string", "<style>a{background:-webkit-image-set('a.png' 1x, '//cdn.example.org/b.png' 2x)}</style>"],
+    ["a <style> cross-fade() string", "<style>a{background:cross-fade('a.png', 'https://cdn.example.org/b.png', 50%)}</style>"],
+    ["a <style> src() string", '<style>a{background:src("https://cdn.example.org/b.png")}</style>'],
     ["an inline fetch behind a JS escape", '<script>fetch("\\x68ttps://api.example.org/x")</script>'],
   ])("refuses %s from another origin", (_, html) => {
     const { ok, stderr } = check(exportWith(html));

@@ -56,10 +56,6 @@ THUMB_LONG_SIDE = 1280
 SAFE_ID = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*")
 
 
-def band_of(conf: float) -> str:
-    return next(name for name, lo, hi in BANDS if lo <= conf < hi)
-
-
 def draw(index: Path, scores: Path, seed: int) -> tuple[list[dict], dict[str, int]]:
     """Candidates per stratum (in a seeded order, OVERDRAW x quota) and every stratum's population."""
     con = duckdb.connect()

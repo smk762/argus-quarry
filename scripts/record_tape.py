@@ -148,6 +148,23 @@ def _versions() -> dict:
     }
 
 
+def _to_8bit(im: Image.Image) -> Image.Image:
+    """High-bit-depth greyscale (16-bit PNG/TIFF opens as I;16 or I, float as F) scaled to 8-bit "L".
+
+    convert("RGB") clips those to 0-255 instead of scaling, so a 16-bit image comes out almost all white. Integer
+    modes are read as 16-bit (0-65535); a float image as 0-1 when it lies in that range, else stretched to its own.
+    """
+    if im.mode.startswith("I;16") or im.mode == "I":
+        return im.convert("I").point(lambda v: v / 257).convert("L")
+    if im.mode == "F":
+        lo, hi = im.getextrema()
+        if lo >= 0 and hi <= 1:
+            lo, hi = 0.0, 1.0
+        scale = 255 / (hi - lo) if hi > lo else 0
+        return im.point(lambda v: (v - lo) * scale).convert("L")
+    return im
+
+
 def _thumb(src: Path, dest: Path) -> dict:
     dest.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(src) as im:
@@ -158,7 +175,7 @@ def _thumb(src: Path, dest: Path) -> dict:
             im = Image.new("RGB", rgba.size, (255, 255, 255))
             im.paste(rgba, mask=rgba.getchannel("A"))
         else:
-            im = im.convert("RGB")
+            im = _to_8bit(im).convert("RGB")
         im.thumbnail((THUMB_PX, THUMB_PX), Image.LANCZOS)
         im.save(dest, "WEBP", quality=78, method=6)
         return {"width": im.width, "height": im.height}

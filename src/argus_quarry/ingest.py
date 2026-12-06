@@ -32,7 +32,7 @@ import structlog
 from PIL import Image
 
 from argus_quarry.config import QuarryConfig
-from argus_quarry.exif import capture_medium, exif_device, exif_text
+from argus_quarry.exif import SCAN, capture_medium, exif_device, exif_text
 from argus_quarry.models import Photograph, SourceRecord, Subject, is_accepted_licence, normalise_licence
 from argus_quarry.net import NetClient, RemoteGone, SizeCapExceeded, part_validator_path
 from argus_quarry.store import ProvenanceStore
@@ -139,7 +139,7 @@ def _exif_capture_date(image: Image.Image) -> str | None:
 
     Only ``DateTimeOriginal`` counts: IFD0 ``DateTime`` is when the file was last changed. Blank,
     zeroed (``0000:00:00 …``), impossible or future dates read as None. On a scan the date is
-    the scan's, not the shot's; the column says it came from EXIF and claims nothing more.
+    the scan's, not the shot's: ingest records that as ``exif-scan`` (:func:`_capture_date_source`).
     """
     try:
         raw = image.getexif().get_ifd(_EXIF_IFD).get(_DATETIME_ORIGINAL)
@@ -157,6 +157,14 @@ def _exif_capture_date(image: Image.Image) -> str | None:
         return stamp + offset if _EXIF_OFFSET.fullmatch(offset) else stamp
     except Exception:  # metadata is opportunistic: a malformed EXIF block never fails a landing
         return None
+
+
+def _capture_date_source(captured_at: str | None, medium: str | None) -> str | None:
+    """Where ``captured_at`` came from. A scanner's ``DateTimeOriginal`` dates the scan, not the shot, so it is
+    ``exif-scan``: a consumer that wants the date the photograph was taken reads only ``exif``."""
+    if not captured_at:
+        return None
+    return "exif-scan" if medium == SCAN else "exif"
 
 
 class IngestEngine:
@@ -287,6 +295,7 @@ class IngestEngine:
         landed.replace(dest)
 
         # Provenance names the host that served the bytes; remote_url stays the full-res primary.
+        medium = capture_medium(result.camera_make, result.camera_model)
         self.store.mark_complete(
             photo_id,
             filename=filename,
@@ -297,10 +306,10 @@ class IngestEngine:
             phash=result.phash,
             fetched_from=fetched_from if fetched_from != record.remote_url else None,
             captured_at=result.captured_at,
-            captured_at_source="exif" if result.captured_at else None,
+            captured_at_source=_capture_date_source(result.captured_at, medium),
             camera_make=result.camera_make,
             camera_model=result.camera_model,
-            capture_medium=capture_medium(result.camera_make, result.camera_model),
+            capture_medium=medium,
         )
         self._pool_bytes += file_size
         logger.info("landed", url=fetched_from, filename=filename, size=file_size)

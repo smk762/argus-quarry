@@ -253,7 +253,8 @@ class Photograph(BaseModel):
     #: When the photo was taken, as an ISO 8601 local datetime (with its UTC offset when known), read
     #: from the landed bytes. ``None`` when the file states no date. On a scan it is the scan's date.
     captured_at: str | None = None
-    #: Where ``captured_at`` came from: ``"exif"`` (EXIF ``DateTimeOriginal``), or ``None`` with no date.
+    #: Where ``captured_at`` came from: ``"exif"`` (EXIF ``DateTimeOriginal``: the shot), ``"exif-scan"`` (the same
+    #: tag from a scanner, so the date of the scan, not the shot), or ``None`` with no date.
     captured_at_source: str | None = None
     #: The device the file's EXIF names (``Make`` / ``Model``), each ``None`` when the file names none.
     camera_make: str | None = None

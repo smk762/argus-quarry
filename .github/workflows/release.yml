@@ -59,6 +59,8 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
+          # A re-run of a tag finds its files already uploaded: skip them rather than fail, so the run can finish.
+          skip-existing: true
 
   publish-pypi:
     runs-on: ubuntu-latest
@@ -78,6 +80,10 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          # A re-run of a tag finds the wheel and sdist already on PyPI. Skipping them lets publish-pypi pass, so
+          # github-release (gated on it) still refreshes the Release notes and assets.
+          skip-existing: true
 
   publish-image:
     runs-on: ubuntu-latest
@@ -93,6 +99,11 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - id: kind
+        # The GitHub Release's --prerelease rule: a prerelease tag (v1.0.0rc1, v1.0.0-beta) never moves `latest`.
+        run: |
+          case "$GITHUB_REF_NAME" in *-*|*rc*|*a[0-9]*|*b[0-9]*) final=false ;; *) final=true ;; esac
+          echo "final=$final" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -100,7 +111,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ steps.kind.outputs.final }}
       # The base image has no git, so pass the version in via build-arg
       # (SETUPTOOLS_SCM_PRETEND_VERSION) rather than relying on .git history.
       #
