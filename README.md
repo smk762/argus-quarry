@@ -187,8 +187,9 @@ A single SQLite database (`portraits.sqlite`, WAL mode) with two tables:
 gives one, and `captured_at_source` is `exif`. It is read before a downscale or
 re-encode drops the metadata. Both stay `NULL` when the file states no
 trustworthy date (an unset `0000:00:00` clock, a date before 1826 or in the future).
-IFD0 `DateTime` (last modified) is never used. On a scan, EXIF dates the scan,
-not the shot. It exists only for landed files, so it doesn't filter the archives
+IFD0 `DateTime` (last modified) is never used. On a scan (`capture_medium` is
+`scan`), EXIF dates the scan, not the shot, so `captured_at_source` is `exif-scan`:
+read only `exif` for the date a photograph was taken. It exists only for landed files, so it doesn't filter the archives
 (those use the caption `year` and `clip_era`). The export sidecar carries both fields.
 
 `camera_make` / `camera_model` are the device the landed file's EXIF names

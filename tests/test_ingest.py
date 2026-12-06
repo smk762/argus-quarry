@@ -383,6 +383,20 @@ def test_a_file_naming_no_device_records_an_unknown_medium_never_digital(config,
     assert (row.camera_make, row.camera_model, row.capture_medium) == (make, None, None)
 
 
+@pytest.mark.parametrize(
+    ("make", "model", "source"),
+    [
+        ("Nikon", "Nikon SUPER COOLSCAN 9000 ED", "exif-scan"),  # a scanner's date is the scan's
+        ("Canon", "Canon EOS 5D Mark II", "exif"),
+        ("", "", "exif"),  # no device named: the date is not known to be a scan's
+    ],
+)
+def test_a_scanners_exif_date_is_kept_but_labelled_exif_scan(config, make, model, source):
+    exif = {"original": "2011:05:06 07:08:09", **({"make": make, "model": model} if make else {})}
+    row = _land(config, make_exif_jpeg(**exif))
+    assert row.captured_at == "2011-05-06T07:08:09" and row.captured_at_source == source
+
+
 def test_the_capture_device_survives_a_downscale(config):
     config.max_megapixels = 0.05  # the re-encode drops EXIF, so it must be read before
     row = _land(config, make_exif_jpeg(make="HP", model="HP Scanjet G4050"))

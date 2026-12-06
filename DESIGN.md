@@ -193,7 +193,7 @@ Two tables. Provenance-first; no CV columns.
 `id · subject_id (fk) · category · title · photographer · year · source · source_url ·
 licence · attribution · width · height · file_size · filename · sha256 (unique) ·
 phash (nullable, informational) · remote_url · fetched_from (nullable) · status · downloaded_at ·
-captured_at (nullable, ISO 8601) · captured_at_source (nullable: `exif`) ·
+captured_at (nullable, ISO 8601) · captured_at_source (nullable: `exif` | `exif-scan`, a scanner's date of the scan) ·
 camera_make · camera_model (nullable, EXIF `Make` / `Model`) · capture_medium (nullable: `digital` | `scan`)`
 
 - `sha256` is `UNIQUE` → exact-dup ingest is a no-op (idempotent reruns).

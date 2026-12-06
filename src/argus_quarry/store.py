@@ -480,7 +480,7 @@ class ProvenanceStore:
         """Record a landed file. ``fetched_from`` is the mirror URL that served the bytes, if not ``remote_url``.
 
         ``captured_at`` is the capture date the file itself states, with ``captured_at_source`` naming
-        where it was read (``"exif"``). ``camera_make`` / ``camera_model`` are the device the file's
+        where it was read (``"exif"``, or ``"exif-scan"`` when a scanner wrote it and it dates the scan). ``camera_make`` / ``camera_model`` are the device the file's
         EXIF names, and ``capture_medium`` what that device says (``digital`` / ``scan``, None if unnamed).
 
         ``remote_url`` itself is never rewritten: it stays the full-resolution primary and the resume key.
