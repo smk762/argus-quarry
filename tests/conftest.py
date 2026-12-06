@@ -86,6 +86,7 @@ def _isolated_env(monkeypatch):
         "QUARRY_PD12M_DIR",
         "QUARRY_MEGALITH_DIR",
         "QUARRY_MAX_FILE_MB",
+        "QUARRY_MAX_GB",
         "ARGUS_BUILD",
         "ARGUS_PEER",
     ):

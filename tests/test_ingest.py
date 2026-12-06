@@ -283,6 +283,19 @@ def test_max_file_mb_from_env(monkeypatch, tmp_path):
         QuarryConfig.from_env()
 
 
+def test_max_gb_from_env(monkeypatch, tmp_path):
+    from argus_quarry.config import QuarryConfig
+
+    monkeypatch.setenv("QUARRY_HOME", str(tmp_path))
+    assert QuarryConfig.from_env().max_total_bytes == 40 * 1024**3  # unset is the default ceiling, not unlimited
+    monkeypatch.setenv("QUARRY_MAX_GB", "0")
+    assert QuarryConfig.from_env().max_total_bytes == 0
+    # A negative ceiling would stop every run before its first file.
+    monkeypatch.setenv("QUARRY_MAX_GB", "-1")
+    with pytest.raises(ValueError):
+        QuarryConfig.from_env()
+
+
 def test_an_unsafe_subject_on_a_record_reusing_a_row_is_still_refused(config):
     """A rerun record whose subject climbs out must not reach the pool filename, even when its row exists."""
     url = "https://img/reused.jpg"

@@ -190,6 +190,14 @@ class PromptSet:
 
     def __post_init__(self) -> None:
         np = _np()
+        if not self.labels:
+            raise EraUnavailable("prompt set has no labels")
+        # A bias or matrix that doesn't line up with the labels would broadcast (or fail in numpy) at scoring time.
+        n = len(self.labels)
+        if np.ndim(self.matrix) != 2 or np.shape(self.matrix)[0] != n:
+            raise EraUnavailable(f"prompt matrix is {np.shape(self.matrix)}, not one row per label ({n})")
+        if np.shape(self.bias) != (n,):
+            raise EraUnavailable(f"prompt bias is {np.shape(self.bias)}, not one value per label ({n},)")
         malformed = [lb for lb in self.labels if ":" not in lb]
         if malformed:
             raise EraUnavailable(f"prompt set has label(s) without a kind:era separator: {', '.join(malformed)}")

@@ -41,3 +41,18 @@ def test_balanced_accuracy_counts_an_era_with_zero_recall():
     assert out["per_era"][E.ERAS[1]]["recall"] == 0.0
     assert out["per_era"][E.ERAS[2]]["recall"] is None
     assert out["balanced_accuracy"] == 0.5
+
+
+def test_an_empty_held_out_set_reports_none_not_nan():
+    """No items at all: every rate is None, so the report is strict JSON (no bare NaN token)."""
+    import json
+
+    from argus_quarry.archives import era as E
+
+    labels = [E.label_key("photo", e) for e in E.ERAS]
+    prompts = E.PromptSet(labels, np.eye(len(labels), dtype=np.float32), np.zeros(len(labels), np.float32), 100.0)
+    p = np.zeros((0, len(labels)), dtype=np.float32)
+    out = calibrate_era.assess(p, np.zeros(0, dtype=int), np.zeros(0, dtype=int), prompts)
+    assert out["accuracy"] is None and out["balanced_accuracy"] is None and out["within_one_bucket"] is None
+    assert all(row["kept"] is None and row["accuracy"] is None for row in out["by_threshold"])
+    json.dumps(out, allow_nan=False)

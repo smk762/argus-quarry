@@ -42,8 +42,8 @@ class QuarryConfig(BaseModel):
     # row is skipped until the cap is raised past the bytes it saw (``$QUARRY_MAX_FILE_MB``).
     max_file_bytes: int = Field(default=100 * 1024 * 1024, ge=0)
 
-    # Total raw-pool ceiling in bytes. 0 = unlimited.
-    max_total_bytes: int = 40 * 1024 * 1024 * 1024
+    # Total raw-pool ceiling in bytes. 0 = unlimited; a negative ceiling is refused, as for max_file_bytes.
+    max_total_bytes: int = Field(default=40 * 1024 * 1024 * 1024, ge=0)
 
     # Network politeness / resilience.
     user_agent: str = DEFAULT_USER_AGENT
@@ -113,7 +113,7 @@ class QuarryConfig(BaseModel):
         max_gb = os.environ.get("QUARRY_MAX_GB")
         if max_gb is not None and max_gb.strip() != "":
             gb = float(max_gb)
-            # 0 (or unset) means unlimited.
+            # 0 means unlimited; unset keeps the 40 GiB default.
             data["max_total_bytes"] = int(gb * 1024 * 1024 * 1024)
 
         ua = os.environ.get("COMMONS_USER_AGENT") or os.environ.get("QUARRY_USER_AGENT")

@@ -31,6 +31,12 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- A negative `QUARRY_MAX_GB` is refused, as a negative `QUARRY_MAX_FILE_MB` already was. The config and `.env.example` comments no longer say an unset `QUARRY_MAX_GB` means unlimited: unset keeps the 40 GB default the README documents.
+- A prompt set with no labels, or whose matrix or bias doesn't have one row (one value) per label, raises `EraUnavailable` when it is built. A mismatched bias used to broadcast silently and shift every score.
+- `scripts/calibrate_era.py`: rates over an empty set are `null` instead of `NaN`, so the report stays strict JSON.
+- `scripts/film_digital_set.py sample`: a thumbnail appears only once it is fully written, and a cached thumb that fails to read is dropped and rebuilt on the next run, not rejected forever. An index id that isn't a plain file name is skipped. `short` lists every (era, band) stratum below quota, including one that drew no candidates.
+- `scripts/record_tape.py`: demo thumbnails put transparent pixels on white instead of the black often stored under them.
+- Hosted demo `check-static`: decodes character references, tab/newline in URLs, leading control characters and CSS escapes before it decides a URL is page-relative. It also scans inline `<script>` bodies for loads from another origin (`fetch`, `import`, `Image().src`, XHR, `sendBeacon`, `setAttribute`, `document.write`).
 - `scripts/film_digital_set.py` escapes the index path it ATTACHes (a quote in it broke the statement) and binds the excluded collections as parameters.
 - The hosted demo's post-build check scans every published text file (stylesheets, JS chunks, RSC payloads, `_headers`), not only pages and the tape, for paths, private addresses and emails, and refuses a stylesheet's remote `url()` or `@import`. A denylist hit reports its real line even when earlier text changes length on lowercasing.
 - CI, release and pages workflows pin every third-party action to a commit SHA.

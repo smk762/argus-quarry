@@ -32,6 +32,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -50,6 +52,8 @@ OVERDRAW = 1.4  # extra draws per stratum, for images that turn out greyscale or
 MIN_SATURATION = 0.10  # mean HSV saturation below this reads as black-and-white / sepia
 EXCLUDED_COLLECTIONS = ("iNaturalist",)
 THUMB_LONG_SIDE = 1280
+#: An index id names files under --thumbs: no separator, no leading dot, so it can't climb out of it.
+SAFE_ID = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*")
 
 
 def band_of(conf: float) -> str:
@@ -108,7 +112,24 @@ def thumbnail(src: Path, dest: Path) -> None:
         im = ImageOps.exif_transpose(im)
         im = im.convert("RGB")
         im.thumbnail((THUMB_LONG_SIDE, THUMB_LONG_SIDE))
-        im.save(dest, "JPEG", quality=88, optimize=True)
+        # An existing thumb is a cache hit on the next run, so it appears only once it is whole.
+        tmp = dest.with_name(f".{dest.name}.tmp")
+        try:
+            im.save(tmp, "JPEG", quality=88, optimize=True)
+            os.replace(tmp, dest)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def shortfall(kept: dict[str, list[dict]]) -> dict[str, int]:
+    """How far each (era, band) stratum falls short of its quota, a stratum that drew nothing included."""
+    short = {}
+    for era in ERAS:
+        for band, _lo, _hi in BANDS:
+            missing = QUOTA[era] - len(kept.get(f"{era}|{band}", []))
+            if missing > 0:
+                short[f"{era}|{band}"] = missing
+    return short
 
 
 def cmd_sample(args: argparse.Namespace) -> int:
@@ -127,6 +148,10 @@ def cmd_sample(args: argparse.Namespace) -> int:
             stratum = f"{c['clip_era']}|{c['band']}"
             if len(kept.setdefault(stratum, [])) >= QUOTA[c["clip_era"]]:
                 continue
+            if not SAFE_ID.fullmatch(str(c["id"])):
+                print(f"  {c['id']!r}: not a safe file name, skipped", file=sys.stderr)
+                rejected["unreadable"] += 1
+                continue
             src = originals / f"{c['id']}.img"
             thumb = thumbs / f"{c['id']}.jpg"
             try:
@@ -143,6 +168,9 @@ def cmd_sample(args: argparse.Namespace) -> int:
             except Exception as exc:  # a dead link or an undecodable file: draw the next candidate
                 print(f"  {c['id']}: {exc}", file=sys.stderr)
                 rejected["unreadable"] += 1
+                # A thumb is only written whole, so one that fails to read is a broken cache entry
+                # (from an older run, say): drop it, or every later run rejects this candidate too.
+                thumb.unlink(missing_ok=True)
                 continue
             finally:
                 # Every exit after the download: a rejected or unreadable original must not stay
@@ -150,7 +178,7 @@ def cmd_sample(args: argparse.Namespace) -> int:
                 src.unlink(missing_ok=True)
             kept[stratum].append({**c, "saturation": sat})
             print(f"  {stratum}: {len(kept[stratum])}", file=sys.stderr) if len(kept[stratum]) % 10 == 0 else None
-    short = {s: QUOTA[s.split("|")[0]] - len(v) for s, v in kept.items() if len(v) < QUOTA[s.split("|")[0]]}
+    short = shortfall(kept)
     items = [it for s in sorted(kept) for it in kept[s]]
     out = {
         "what": "PD12M colour photos at the clip_era 1980-1999 / 2000-now boundary, for hand labels (#55)",

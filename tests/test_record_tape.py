@@ -106,3 +106,21 @@ def test_fresh_keeps_the_old_pool_when_the_subjects_file_is_bad(tmp_path, monkey
     with pytest.raises(FileNotFoundError):
         record_tape.record(argparse.Namespace(cache=cache, subjects=tmp_path / "missing.yaml", limit=5, fresh=True))
     assert (cache / "home" / "keep").read_text() == "old pool"
+
+
+@pytest.mark.parametrize("mode", ["RGBA", "LA", "P"])
+def test_thumb_puts_transparent_pixels_on_white_not_black(tmp_path, mode):
+    im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))  # fully transparent, black underneath
+    im.paste((200, 30, 30, 255), (0, 0, 32, 64))
+    src = tmp_path / "alpha.png"
+    if mode == "P":
+        pal = Image.new("P", im.size, 0)
+        pal.putpalette([0, 0, 0, 200, 30, 30])
+        pal.paste(1, (0, 0, 32, 64))
+        pal.save(src, transparency=0)  # palette index 0 (black) is transparent
+    else:
+        im.convert(mode).save(src)
+    dest = tmp_path / "t.webp"
+    record_tape._thumb(src, dest)
+    with Image.open(dest) as out:
+        assert min(out.convert("RGB").getpixel((out.width - 2, out.height // 2))) > 240

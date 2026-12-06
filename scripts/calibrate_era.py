@@ -125,24 +125,24 @@ def assess(p: np.ndarray, era: np.ndarray, kind: np.ndarray, prompts: E.PromptSe
             "precision": round(float((era[predicted] == i).mean()), 3) if predicted.any() else None,
         }
     known = kind >= 0
+    recalls = [v["recall"] for v in per_era.values() if v["recall"] is not None]
+
+    def share(hits: np.ndarray) -> float | None:  # None, not NaN, over no items: the report must stay strict JSON
+        return round(float(hits.mean()), 3) if hits.size else None
+
     out = {
         "n": int(len(era)),
-        "accuracy": round(float((pe == era).mean()), 3),
-        "balanced_accuracy": round(
-            float(np.nanmean([np.nan if v["recall"] is None else v["recall"] for v in per_era.values()])), 3
-        ),
-        "within_one_bucket": round(float((np.abs(pe.astype(int) - era) <= 1).mean()), 3),
+        "accuracy": share(pe == era),
+        "balanced_accuracy": round(float(np.mean(recalls)), 3) if recalls else None,
+        "within_one_bucket": share(np.abs(pe.astype(int) - era) <= 1),
         "per_era": per_era,
-        "kind_accuracy": round(float((pk[known] == kind[known]).mean()), 3) if known.any() else None,
+        "kind_accuracy": share(pk[known] == kind[known]),
         "confusion": np.stack([np.bincount(pe[era == i], minlength=len(E.ERAS)) for i in range(len(E.ERAS))]).tolist(),
         "by_threshold": [],
     }
     for t in THRESHOLDS:
         sel = conf >= t
-        out["by_threshold"].append(
-            {"min_conf": t, "kept": round(float(sel.mean()), 3), "accuracy": round(float((pe[sel] == era[sel]).mean()), 3)
-             if sel.any() else None}
-        )  # fmt: skip
+        out["by_threshold"].append({"min_conf": t, "kept": share(sel), "accuracy": share(pe[sel] == era[sel])})
     return out
 
 
