@@ -31,6 +31,9 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- `scripts/record_tape.py record --fresh` loads the subjects file and checks the config before it deletes the old pool, so a bad `--subjects` no longer costs the earlier recording.
+- The demo's opsec gate refuses Windows and WSL home-directory paths (`C:\Users\alice`, `c:/users/alice`, `\\wsl$\Ubuntu\home\alice`), not just POSIX ones.
+- `scripts/film_digital_set.py` passes the `--scores` path to DuckDB as a bound parameter, so a path with a quote in it no longer breaks the query.
 - Ingest reads an EXIF `DateTimeOriginal` later than a day past now as no capture date, instead of accepting anything up to the end of next year.
 - A prompt set whose label has no `kind:era` separator raises `EraUnavailable`, not `IndexError`.
 - `scripts/calibrate_era.py`: an era with samples and zero recall counts as 0 in balanced accuracy instead of being dropped as if it had no samples.

@@ -10,7 +10,10 @@ const PATTERNS = [
   ["shared-address-space IPv4 address", /\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b/g],
   // fe80::/10 (fe80-febf) link-local and fc00::/7 unique-local.
   ["link-local or unique-local IPv6 address", /\b(?:fe[89ab][0-9a-f]|f[cd][0-9a-f]{2}):[0-9a-f:]*:[0-9a-f:]+\b/gi],
-  ["home directory path", /(?:\/home\/|\/Users\/|\/root\/|~\/)[\w.-]+/g],
+  // Either separator, so a Windows or WSL path (\home\alice, \\wsl$\Ubuntu\home\alice) is caught too.
+  ["home directory path", /(?<![A-Za-z]:)(?:[\\/]home[\\/]|[\\/]Users[\\/]|[\\/]root[\\/]|~[\\/])[\w.-]+/g],
+  // Windows profiles, by drive letter; Windows paths are case-insensitive (c:\users\alice).
+  ["home directory path", /\b[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][\w.-]+/gi],
   ["server path", /\/(?:srv|mnt|media|var\/www)\/[\w.-]+/g],
   ["email address", /\b[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi],
 ];

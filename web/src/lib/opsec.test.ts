@@ -22,6 +22,14 @@ describe("opsecHits", () => {
     expect(kinds("addr fec0::1:2")).toEqual([]);
   });
 
+  it("refuses Windows and WSL home directories, by either separator", () => {
+    for (const path of ["C:\\Users\\alice\\notes", "c:\\users\\alice", "C:/Users/alice", "D:\\Documents and Settings\\bob", "\\\\wsl$\\Ubuntu\\home\\alice"]) {
+      expect(kinds(`at ${path}`)).toEqual(["home directory path"]);
+    }
+    expect(kinds("at /home/alice and ~/notes")).toEqual(["home directory path", "home directory path"]);
+    expect(kinds("C:\\Program Files\\app and https://example.org/users/1")).toEqual([]);
+  });
+
   it("skips an empty or blank denylist term instead of looping forever", () => {
     // In a child with a deadline: a gate that loops would hang this runner, not fail it.
     const script = `import(${JSON.stringify(OPSEC)}).then((m) => console.log(JSON.stringify(m.opsecHits("hello secret world", ["", "   ", "SECRET"]).map((h) => h.kind))))`;
