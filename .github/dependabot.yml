@@ -1,0 +1,11 @@
+# Keeps the SHA-pinned third-party actions in .github/workflows current. The suite's own argus-ci
+# actions and reusable workflows track their @v1 major on purpose.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    target-branch: dev
+    ignore:
+      - dependency-name: smk762/argus-ci*
