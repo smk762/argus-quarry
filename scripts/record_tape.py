@@ -176,19 +176,19 @@ def _search_entries(downloader: ObservedCommons, subject: Subject) -> list[dict]
 def record(args: argparse.Namespace) -> None:
     cache: Path = args.cache.expanduser().resolve()
     home = cache / "home"
+    # Every input is checked before anything is deleted: a bad --subjects must not cost the old pool.
     subjects_file = _subjects_label(args.subjects)  # before the run, so it can't fail after it
-    if home.exists():
-        if not args.fresh:
-            raise SystemExit(f"record: a pool already exists in {cache}/home; pass --fresh to start over")
-        shutil.rmtree(home)
-    shutil.rmtree(cache / "thumbs", ignore_errors=True)
     subjects = _load_subjects(args.subjects)
-
     # The tool's own defaults (user agent, rate limits, 12 MP cap, 40 GB budget). The user agent
     # must not carry anyone's contact details: the default names the repo.
     config = QuarryConfig(home=home)
     if config.user_agent != DEFAULT_USER_AGENT:
         raise SystemExit("record: expected quarry's default user agent")
+    if home.exists():
+        if not args.fresh:
+            raise SystemExit(f"record: a pool already exists in {cache}/home; pass --fresh to start over")
+        shutil.rmtree(home)
+    shutil.rmtree(cache / "thumbs", ignore_errors=True)
     # The tape keeps its `Z` suffix: web/src/app/page.tsx renders it as " UTC".
     started = utc_now_iso().replace("+00:00", "Z")
     entries: list[dict] = []

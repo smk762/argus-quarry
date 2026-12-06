@@ -153,7 +153,7 @@ def cmd_sample(args: argparse.Namespace) -> int:
         "what": "PD12M colour photos at the clip_era 1980-1999 / 2000-now boundary, for hand labels (#55)",
         "seed": args.seed,
         "prompts_sha256": ze.PROMPTS_SHA256,
-        "scored_rows": duckdb.execute(f"SELECT count(*) FROM read_parquet('{args.scores}')").fetchone()[0],
+        "scored_rows": duckdb.execute("SELECT count(*) FROM read_parquet(?)", [str(args.scores)]).fetchone()[0],
         "excluded_collections": list(EXCLUDED_COLLECTIONS),
         "quota": QUOTA,
         "population": population,

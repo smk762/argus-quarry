@@ -96,3 +96,13 @@ def test_build_refuses_an_out_that_would_wipe_the_cache(tmp_path, which):
     with pytest.raises(SystemExit):
         record_tape.build(argparse.Namespace(cache=cache, out=out))
     assert (cache / "run.json").exists()
+
+
+def test_fresh_keeps_the_old_pool_when_the_subjects_file_is_bad(tmp_path, monkeypatch):
+    monkeypatch.setattr(record_tape, "_versions", lambda: {})
+    cache = tmp_path / "cache"
+    (cache / "home").mkdir(parents=True)
+    (cache / "home" / "keep").write_text("old pool")
+    with pytest.raises(FileNotFoundError):
+        record_tape.record(argparse.Namespace(cache=cache, subjects=tmp_path / "missing.yaml", limit=5, fresh=True))
+    assert (cache / "home" / "keep").read_text() == "old pool"
