@@ -33,6 +33,13 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- A scanner's EXIF `DateTimeOriginal` is recorded with `captured_at_source: "exif-scan"` instead of `"exif"`, in the provenance DB, the `/photos` API and the export sidecar. On a scan it dates the scan, not the shot, so a consumer that wants the date a photograph was taken reads only `exif`. Rows landed before this keep `exif`.
+- `scripts/record_tape.py`: 16-bit and float greyscale sources (`I;16`, `I`, `F`) are scaled to 8-bit for the demo thumbnail instead of clipped, which turned them almost all white.
+- Hosted demo `check-static`: also finds remote strings in CSS `image-set()`, `-webkit-image-set()`, `cross-fade()` and `src()`, and inline-script loads through `.href =` (not `location.href`) and `new Audio()`.
+- Release: re-running a tag's workflow skips wheel and sdist files already on PyPI and TestPyPI, so `github-release` still runs. A prerelease tag no longer moves the `ghcr.io` `latest` image.
+- Dependabot waits 7 days after a release before proposing it.
+- `.env.example` tells curator and lens to mount only `QUARRY_HOME/images` read-only, never the whole side-car with its DB, cache and logs.
+- `scripts/film_digital_set.py` drops `band_of`, which nothing called and which raised `StopIteration` on NaN.
 - Hosted demo SEO (#78). The home page, `/records/` and every record page name their own absolute URL as `<link rel="canonical">`. `/records/` is one static file, so its canonical also covers every `?subject=` / `?status=` / `?category=` filter view. Record pages are `noindex, follow`. The export gains `sitemap.xml` (home and `/records/` only) and a `robots.txt` that points at it. `check-static` fails a page whose canonical is missing, duplicated or not its own URL, and no longer reads a naming `<link>` (canonical, alternate, ...) as a load from another origin.
 - A negative `QUARRY_MAX_GB` is refused, as a negative `QUARRY_MAX_FILE_MB` already was. The config and `.env.example` comments no longer say an unset `QUARRY_MAX_GB` means unlimited: unset keeps the 40 GB default the README documents.
 - A prompt set with no labels, or whose matrix or bias doesn't have one row (one value) per label, raises `EraUnavailable` when it is built. A mismatched bias used to broadcast silently and shift every score.

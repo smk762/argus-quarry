@@ -124,3 +124,30 @@ def test_thumb_puts_transparent_pixels_on_white_not_black(tmp_path, mode):
     record_tape._thumb(src, dest)
     with Image.open(dest) as out:
         assert min(out.convert("RGB").getpixel((out.width - 2, out.height // 2))) > 240
+
+
+@pytest.mark.parametrize("kind", ["I;16 png", "I", "F 0-1", "F wide"])
+def test_thumb_scales_high_bit_depth_greyscale_instead_of_clipping_it(tmp_path, kind):
+    """A left-to-right ramp from black to white must stay a ramp, not saturate to white."""
+    import numpy as np
+
+    ramp = np.tile(np.linspace(0, 1, 64), (64, 1))
+    if kind == "I;16 png":
+        src = tmp_path / "ramp16.png"
+        Image.fromarray((ramp * 65535).astype(np.uint16)).save(src)
+        with Image.open(src) as check:
+            assert check.mode.startswith("I")
+    else:
+        arr = {
+            "I": (ramp * 65535).astype(np.int32),
+            "F 0-1": ramp.astype(np.float32),
+            "F wide": (ramp * 4000 - 1000).astype(np.float32),
+        }[kind]
+        src = tmp_path / "ramp.tif"
+        Image.fromarray(arr).save(src)
+    dest = tmp_path / "t.webp"
+    record_tape._thumb(src, dest)
+    with Image.open(dest) as out:
+        grey = out.convert("L")
+        left, mid, right = (grey.getpixel((x, 32)) for x in (1, 32, 62))
+    assert left < 30 and 90 < mid < 170 and right > 225, (left, mid, right)

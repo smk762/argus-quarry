@@ -64,6 +64,23 @@ const TAG = /<([a-z][\w-]*)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
 const ATTR = /([^\s"'>\/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
 // An unquoted url() may hold escapes, and a hex escape may end in the one space it swallows (`url(\68 ttps:...)`).
 const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|((?:\\[0-9a-f]{1,6}[ \t\n\r\f]?|\\[^\n0-9a-f]|[^)\s\\])*))\s*\)/gi;
+// CSS functions that load a bare string, no url() around it: image-set("a.png" 1x), cross-fade(), src("x").
+const CSS_STRING_LOADERS = /(?:-webkit-)?(?:image-set|cross-fade)\s*\(|(?<![\w-])src\s*\(/gi;
+const CSS_STRING = /"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'/g;
+/** The argument text of the CSS function whose "(" ends at `open` (up to its matching ")"), quotes respected. */
+function cssArgs(text, open) {
+  let depth = 1;
+  for (let i = open, quote = ""; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return text.slice(open, i);
+  }
+  return text.slice(open);
+}
 // `@import "x.css"`: the string form, which CSS_URL does not see (`@import url(...)` it does).
 const CSS_IMPORT = /@import\s+(?:"([^"]*)"|'([^']*)')/gi;
 // Inline scripts: the body of every <script> without a src (a src= one is an attribute load, checked as such).
@@ -73,10 +90,12 @@ const INLINE_SCRIPT = /<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi;
 // stop. `import x from "..."` and `import "..."` count as well as `import("...")`.
 const STR = String.raw`(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|\x60((?:[^\x60\\$]|\\.)*)\x60)`;
 const SCRIPT_LOADS = [
-  new RegExp(String.raw`\b(?:fetch|import|importScripts|sendBeacon|new\s+(?:Worker|SharedWorker|EventSource|WebSocket))\s*\(\s*${STR}`, "g"),
+  new RegExp(String.raw`\b(?:fetch|import|importScripts|sendBeacon|new\s+(?:Worker|SharedWorker|EventSource|WebSocket|Audio))\s*\(\s*${STR}`, "g"),
   new RegExp(String.raw`\.open\s*\(\s*${STR}\s*,\s*${STR}`, "g"), // XMLHttpRequest: method, then URL
   new RegExp(String.raw`\bimport\s*(?:[\w*{}\s,$]+?\s*from\s*)?${STR}`, "g"),
   new RegExp(String.raw`\.(?:src|srcset|data|poster|background)\s*=\s*${STR}`, "g"),
+  // A <link>'s href loads (a stylesheet, a preload); `location.href =` only navigates, so it is left out.
+  new RegExp(String.raw`(?<!\blocation)\.href\s*=\s*${STR}`, "g"),
   new RegExp(String.raw`\.setAttribute\s*\(\s*["'\x60](?:src|srcset|href|data|poster|background)["'\x60]\s*,\s*${STR}`, "g"),
 ];
 const DOCUMENT_WRITE = new RegExp(String.raw`\bdocument\.write(?:ln)?\s*\(\s*${STR}`, "g");
@@ -114,6 +133,11 @@ function foreignCss(where, text) {
   const found = [];
   for (const m of text.matchAll(CSS_URL)) if (isRemote(decodeCss(m[1] ?? m[2] ?? m[3]))) found.push(`${where} url(${m[1] ?? m[2] ?? m[3]})`);
   for (const m of text.matchAll(CSS_IMPORT)) if (isRemote(decodeCss(m[1] ?? m[2]))) found.push(`${where} @import ${m[1] ?? m[2]}`);
+  for (const fn of text.matchAll(CSS_STRING_LOADERS)) {
+    for (const m of cssArgs(text, fn.index + fn[0].length).matchAll(CSS_STRING)) {
+      if (isRemote(decodeCss(m[1] ?? m[2]))) found.push(`${where} ${fn[0].replace(/\s+/g, "")}${m[1] ?? m[2]})`);
+    }
+  }
   return found;
 }
 
