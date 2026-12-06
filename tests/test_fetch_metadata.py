@@ -75,10 +75,13 @@ def test_no_part_ever_fetches_a_photo(path):
         allowed = part.allow is None or any(fnmatch(name, p) for p in part.allow)
         return allowed and not any(fnmatch(name, p) for p in fetch_meta.ignore_patterns(part))
 
+    # What each part is for, so a filter that drops its own metadata fails here too. A part not listed
+    # carries parquet metadata.
+    expected = {"embeddings": "embeddings/img_emb_0000.npy"}
     for parts in fetch_meta.SOURCES.values():
         for part in parts.values():
             assert not kept(part, path) and not kept(part, path.lower()), (part.name, path)
-            assert kept(part, "data/part-00001.parquet") or part.allow == ("embeddings/*",)
+            assert kept(part, expected.get(part.name, "data/part-00001.parquet")), part.name
 
 
 def test_manifest_keeps_its_permissions_across_rewrites(tmp_path):
