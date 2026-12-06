@@ -6,8 +6,14 @@
 const PATTERNS = [
   ["private IPv4 address", /\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b/g],
   ["link-local IPv4 address", /\b169\.254\.\d{1,3}\.\d{1,3}\b/g],
-  ["link-local or unique-local IPv6 address", /\b(?:fe80|f[cd][0-9a-f]{2}):[0-9a-f:]*:[0-9a-f:]+\b/gi],
-  ["home directory path", /(?:\/home\/|\/Users\/|\/root\/|~\/)[\w.-]+/g],
+  // 100.64.0.0/10, the shared (CGNAT) range Tailscale and other overlay networks hand their nodes.
+  ["shared-address-space IPv4 address", /\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b/g],
+  // fe80::/10 (fe80-febf) link-local and fc00::/7 unique-local.
+  ["link-local or unique-local IPv6 address", /\b(?:fe[89ab][0-9a-f]|f[cd][0-9a-f]{2}):[0-9a-f:]*:[0-9a-f:]+\b/gi],
+  // Either separator, so a Windows or WSL path (\home\alice, \\wsl$\Ubuntu\home\alice) is caught too.
+  ["home directory path", /(?<![A-Za-z]:)(?:[\\/]home[\\/]|[\\/]Users[\\/]|[\\/]root[\\/]|~[\\/])[\w.-]+/g],
+  // Windows profiles, by drive letter; Windows paths are case-insensitive (c:\users\alice).
+  ["home directory path", /\b[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][\w.-]+/gi],
   ["server path", /\/(?:srv|mnt|media|var\/www)\/[\w.-]+/g],
   ["email address", /\b[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi],
 ];
@@ -32,10 +38,12 @@ export function opsecHits(text, denylist = []) {
     for (const found of text.matchAll(pattern)) hits.push({ kind, match: found[0], line: lineOf(found.index) });
   }
   const lower = text.toLowerCase();
-  for (const term of denylist) {
+  for (const raw of denylist) {
+    const term = raw.trim().toLowerCase();
+    if (!term) continue; // an empty term matches everywhere and would never advance
     let from = 0;
     for (;;) {
-      const index = lower.indexOf(term.toLowerCase(), from);
+      const index = lower.indexOf(term, from);
       if (index < 0) break;
       hits.push({ kind: "denylisted term", match: "(withheld)", line: lineOf(index) });
       from = index + term.length;

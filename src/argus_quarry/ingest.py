@@ -6,6 +6,18 @@ reruns resume partials, skip completed/quarantined candidates, and never
 duplicate bytes (SHA256 ``UNIQUE``). The total-archive budget is enforced from
 an O(1) running byte counter seeded once from the DB. Files land under
 ``images/<category>/<subject>/`` so a single pool serves every LoRA workflow.
+
+Licence *policy* lives here alone (:func:`~argus_quarry.models.is_accepted_licence`):
+downloaders and archives report the raw licence string on every candidate and never
+filter. ``sha256`` is the only dedup key; ``phash`` is informational metadata and
+never dedups (near-dup is argus-curator's job).
+
+A record's alternates (mirrors) are tried only when the primary reports the bytes
+gone (``RemoteGone``: 403/404/410), or first when ``prefer_alternates`` is set; other
+failures don't fall back. ``remote_url`` is never rewritten: it stays the full-res
+primary and the resume key, even when the megapixel cap downscales the landed file,
+and a mirror that served the bytes is recorded in ``fetched_from``. The pool budget
+(``$QUARRY_MAX_GB``) stops a run cleanly and resumably (:class:`BudgetReached`).
 """
 
 from __future__ import annotations
@@ -13,7 +25,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import structlog
@@ -118,6 +130,8 @@ _EXIF_DATETIME = re.compile(r"(\d{4})[:-](\d{2})[:-](\d{2})[ T](\d{2}):(\d{2}):(
 _EXIF_OFFSET = re.compile(r"[+-]\d{2}:\d{2}")
 #: Before the first surviving photograph (1826/27), an EXIF date is a camera's unset clock, not a capture.
 _EARLIEST_CAPTURE_YEAR = 1826
+#: How far past now a camera-local ``DateTimeOriginal`` may sit (time zones, clock drift) before it reads as unset.
+_CLOCK_SKEW = timedelta(days=1)
 
 
 def _exif_capture_date(image: Image.Image) -> str | None:
@@ -135,7 +149,8 @@ def _exif_capture_date(image: Image.Image) -> str | None:
         if m is None:
             return None
         taken = datetime(*(int(g) for g in m.groups()))  # ValueError on month 13, day 0, ...
-        if not _EARLIEST_CAPTURE_YEAR <= taken.year <= datetime.now(UTC).year + 1:
+        # A naive camera-local time against UTC now: a day's slack covers any time zone, nothing more.
+        if taken.year < _EARLIEST_CAPTURE_YEAR or taken > datetime.now(UTC).replace(tzinfo=None) + _CLOCK_SKEW:
             return None
         stamp = taken.isoformat()
         offset = exif_text(image.getexif().get_ifd(_EXIF_IFD).get(_OFFSET_TIME_ORIGINAL, ""))

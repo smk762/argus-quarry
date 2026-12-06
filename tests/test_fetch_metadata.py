@@ -68,7 +68,7 @@ def test_check_root_accepts_a_mounted_volume(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("path", ["images/0001.tar", "a/b.jpg", "x.JPEG", "thumbs/p.png", "s.webp"])
 def test_no_part_ever_fetches_a_photo(path):
-    """The script archives metadata only (CLAUDE.md): every part's filter refuses photos and shards."""
+    """The script archives metadata only (INVARIANTS.md): every part's filter refuses photos and shards."""
     from fnmatch import fnmatch
 
     def kept(part, name: str) -> bool:  # huggingface_hub.filter_repo_objects' rule

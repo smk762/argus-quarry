@@ -62,7 +62,7 @@ def test_source_label_uses_only_this_runs_sample(tmp_path, monkeypatch, capsys):
         },
     )
     assert table["source"] == "flickr.photos.getInfo dates.posted"
-    assert table["sources"] == {"api": 2}
+    assert table["source_counts"] == {"api": 2}
 
 
 def test_a_run_dated_through_both_paths_names_both(tmp_path, monkeypatch, capsys):
@@ -76,12 +76,18 @@ def test_a_run_dated_through_both_paths_names_both(tmp_path, monkeypatch, capsys
         },
     )
     assert table["source"] == "flickr.photos.getInfo dates.posted + Flickr photo pages (datePosted)"
-    assert table["sources"] == {"api": 1, "page": 1}
+    assert table["source_counts"] == {"api": 1, "page": 1}
 
 
-def test_the_label_never_names_a_path_that_dated_nothing():
+def test_source_label_names_every_fetch_path_and_none_when_nothing_was_dated():
     from collections import Counter
 
     label = calibrate_flickr_upload.source_label
-    assert label(Counter()) == "nothing dated"
-    assert label(Counter({"page": 3})) == "Flickr photo pages (datePosted)"
+    api, page = calibrate_flickr_upload.SOURCE_LABELS["api"], calibrate_flickr_upload.SOURCE_LABELS["page"]
+    assert label(Counter({"api": 3})) == api
+    assert label(Counter({"page": 3})) == page
+    # A mostly-API run that fell back to pages for a few is not recorded as page-sourced only.
+    assert label(Counter({"api": 40, "page": 2})) == f"{api} + {page}"
+    assert label(Counter({"api": 1, "page": 9})) == f"{page} + {api}"
+    assert "none" in label(Counter())
+    assert api not in label(Counter()) and page not in label(Counter())

@@ -6,6 +6,7 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Added
 
+- The hosted demo carries Open Graph and Twitter card tags on every page (its own title and URL, a shared 1200x630 `og.png`), so a link to it shows a preview card.
 - The hosted demo deploys itself: `.github/workflows/pages.yml` publishes every `dev` commit that passes CI and checks the live site serves that build.
 - **EXIF capture date for landed files** (#54). Ingest reads EXIF `DateTimeOriginal` (plus `OffsetTimeOriginal` when present) from the downloaded bytes before any downscale or re-encode. It records the value as `captured_at` (ISO 8601) with `captured_at_source: "exif"` in the provenance DB, the `/photos` API and the export sidecar. Blank, zeroed, pre-1826 or future dates are left `NULL`, and IFD0 `DateTime` (last modified) is never used. On a scan, EXIF dates the scan, not the shot. Existing pools gain the two nullable columns on their next read-write open. A pool served read-only before then reads them as `NULL`.
 
@@ -26,9 +27,23 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 - The archive index schema is now 7 (the `clip_*` columns, then `upload_year`, then `museum_*`). Older indexes report `stale` until `archives index` rebuilds them.
 - `NetClient.get_json` no longer retries a permanent error: `403`/`404`/`410` raise `RemoteGone` and any other non-transient status raises `httpx.HTTPStatusError` on the first response, instead of `RuntimeError` after every retry and backoff.
 - The archive thumb fetch no longer reads the `HTTP(S)_PROXY` environment: it now always connects to the address it has checked.
+- `scripts/record_tape.py` stamps a recording's `started_at` / `finished_at` with argus-cortex's `utc_now_iso` instead of its own copy (#85). The tape keeps its `Z` suffix, so recordings and the demo site read the same as before.
 
 ### Fixed
 
+- `scripts/record_tape.py record --fresh` loads the subjects file and checks the config before it deletes the old pool, so a bad `--subjects` no longer costs the earlier recording.
+- The demo's opsec gate refuses Windows and WSL home-directory paths (`C:\Users\alice`, `c:/users/alice`, `\\wsl$\Ubuntu\home\alice`), not just POSIX ones.
+- `scripts/film_digital_set.py` passes the `--scores` path to DuckDB as a bound parameter, so a path with a quote in it no longer breaks the query.
+- Ingest reads an EXIF `DateTimeOriginal` later than a day past now as no capture date, instead of accepting anything up to the end of next year.
+- A prompt set whose label has no `kind:era` separator raises `EraUnavailable`, not `IndexError`.
+- `scripts/calibrate_era.py`: an era with samples and zero recall counts as 0 in balanced accuracy instead of being dropped as if it had no samples.
+- Hosted demo opsec gate: refuses 100.64.0.0/10 (CGNAT / Tailscale) addresses and every fe80::/10 link-local IPv6 prefix, and skips an empty denylist term instead of looping forever.
+- Hosted demo `check-static`: refuses any symlink in the export, and finds remote loads in later `srcset` candidates, single-quoted or unquoted attributes, `poster`, `data` and CSS `url()`.
+- A semantic-index build that fails after flipping the pointer (an fsync of the pointer or its directory raising) no longer deletes the build the pointer now names, and a build that fails before the flip removes its temporary pointer file.
+- Export: a re-export that meets a same-stem clash before the file an earlier export published no longer skips both; the earlier owner is re-published with its own sidecar.
+- `build_scores(limit_rows=0)` is a no-op (nothing scored, written or replaced) instead of scoring the whole archive, and a negative `limit_rows` is refused.
+- `scripts/calibrate_flickr_upload.py` names every fetch path that dated the sample in the table's `source` (and counts them in `source_counts`), instead of labelling any mixed or empty run as page-sourced.
+- `scripts/film_digital_set.py report`: two `--compare` files with the same basename are keyed by path, so neither overwrites the other's agreement.
 - Film/digital sampling deletes the downloaded original of a rejected or unreadable candidate, so the next run fetches a replacement. Thumbnails apply EXIF orientation. Inter-rater agreement is scored against the real reference labels.
 - Era scoring resumes only when the prompt set and the embedding files match, so a regenerated matrix cannot publish stale part scores. An empty embedding matrix publishes an empty scores file.
 - Museum compile keeps every field of the lowest-id object together, so a null date is not filled from a later object that shares the image. The output path is escaped before it is placed in SQL.
@@ -36,9 +51,6 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 - `open_readable` refuses a writable pool after `mode=ro` fails, instead of falling back to `immutable=1` and skipping the WAL. `iter_photographs` applies `offset` when no limit is given.
 - A semantic index fsyncs the new build and the pointer before older builds are deleted.
 - A semantic index build that fails after its pointer flip (an fsync error) keeps the build the pointer names instead of deleting it, and a failed pointer write no longer leaves its temp file behind.
-- `build_scores(limit_rows=0)` is a zero-row run instead of a full scoring pass, and a negative `limit_rows` is refused.
-- The Flickr upload calibration names every fetch path that dated a sample (a mixed run names both) and records per-path counts in `sources`.
-- `film_digital_set.py report --compare` keeps both results when two raters' files share a name, keyed by their paths.
 - `archives museum --rate` overrides a Met rate already set in config.
 - EXIF text keeps non-ASCII bytes (UTF-8, otherwise Latin-1) and drops NUL padding mixed with spaces.
 - Era calibration leaves a zero embedding at zero. Flickr upload calibration names its source from this run's sample only.

@@ -126,19 +126,24 @@ def _stem_taken(dst: Path, claimed: dict[Path, str]) -> bool:
 
     ``a.jpg`` and ``a.tif`` in one subject would share ``a.json``; the second would overwrite the
     first's licence record. Checks this run's claims and files an earlier export left behind.
+    Only a file that passes both claims the sidecar, so a skipped file never locks out the one an
+    earlier export published (whatever order this run meets them in).
     """
     sidecar = provenance_path(dst)
-    if claimed.setdefault(sidecar, dst.name) != dst.name:
+    if claimed.get(sidecar, dst.name) != dst.name:
         return True
     try:
         siblings = list(dst.parent.iterdir())
     except OSError:  # no dest dir yet: nothing published there
-        return False
-    return any(
+        siblings = []
+    if any(
         p.name != dst.name and not p.name.startswith(".") and p.stem == dst.stem
         and p.suffix.lower() not in _SIDECAR_SUFFIXES
         for p in siblings
-    )  # fmt: skip
+    ):  # fmt: skip
+        return True
+    claimed[sidecar] = dst.name
+    return False
 
 
 def export_tree(

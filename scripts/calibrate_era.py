@@ -128,7 +128,9 @@ def assess(p: np.ndarray, era: np.ndarray, kind: np.ndarray, prompts: E.PromptSe
     out = {
         "n": int(len(era)),
         "accuracy": round(float((pe == era).mean()), 3),
-        "balanced_accuracy": round(float(np.nanmean([v["recall"] or np.nan for v in per_era.values()])), 3),
+        "balanced_accuracy": round(
+            float(np.nanmean([np.nan if v["recall"] is None else v["recall"] for v in per_era.values()])), 3
+        ),
         "within_one_bucket": round(float((np.abs(pe.astype(int) - era) <= 1).mean()), 3),
         "per_era": per_era,
         "kind_accuracy": round(float((pk[known] == kind[known]).mean()), 3) if known.any() else None,

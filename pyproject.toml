@@ -72,9 +72,12 @@ dev = ["pytest>=8.0", "ruff>=0.5", "ImageHash>=4.3", "fastapi>=0.110", "argus-co
 argus-quarry = "argus_quarry.cli:app"
 
 [project.urls]
-Homepage = "https://github.com/smk762/argus-quarry"
+Homepage = "https://dragonhound.dev/packages/quarry/"
+Documentation = "https://docs.dragonhound.dev/packages/quarry/"
+Demo = "https://quarry.dragonhound.dev/"
 Repository = "https://github.com/smk762/argus-quarry"
 Issues = "https://github.com/smk762/argus-quarry/issues"
+Changelog = "https://github.com/smk762/argus-quarry/blob/dev/CHANGELOG.md"
 
 [tool.hatch.version]
 source = "vcs"

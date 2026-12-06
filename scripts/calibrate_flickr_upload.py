@@ -112,6 +112,18 @@ def choose_bin_size(fit: list[tuple[int, int]]) -> tuple[int, dict[int, float]]:
     return best, {b: round(v[0], 4) for b, v in scores.items()}
 
 
+#: How each fetch path reads in the table's ``source``.
+SOURCE_LABELS = {"api": "flickr.photos.getInfo dates.posted", "page": "Flickr photo pages (datePosted)"}
+
+
+def source_label(vias: Counter) -> str:
+    """Every fetch path that dated a sampled id, most-used first: a mixed run names each, an empty one none."""
+    if not vias:
+        return "none (no sampled id was dated)"
+    ranked = sorted(vias.items(), key=lambda kv: (-kv[1], str(kv[0])))
+    return " + ".join(SOURCE_LABELS.get(v, f"unknown fetch path ({v})") for v, _ in ranked)
+
+
 def read_cache(path: Path) -> dict[int, dict]:
     done: dict[int, dict] = {}
     if path.is_file():
@@ -143,18 +155,6 @@ def fetch(ids: list[tuple[int, str]], cache: Path, dates: FlickrDates) -> dict[i
             if n % 25 == 0:
                 print(f"  {n}/{len(todo)}", file=sys.stderr)
     return done
-
-
-#: How each fetch path is named in the table's provenance.
-SOURCE_LABELS = {"api": "flickr.photos.getInfo dates.posted", "page": "Flickr photo pages (datePosted)"}
-
-
-def source_label(vias: Counter[str]) -> str:
-    """Every fetch path that dated a sample, API first: a mixed run names both, an empty one says so."""
-    if not vias:
-        return "nothing dated"
-    order = sorted(vias, key=lambda v: (list(SOURCE_LABELS).index(v) if v in SOURCE_LABELS else len(SOURCE_LABELS), v))
-    return " + ".join(SOURCE_LABELS.get(v, v) for v in order)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -198,12 +198,12 @@ def main(argv: list[str] | None = None) -> int:
         bin_size = int(args.bin_size)
     points = uy.fit_breakpoints(fit, bin_size=bin_size)
     error = uy.measure(points, held_out)
-    vias = Counter(str(r.get("via")) for r in answers.values() if "posted" in r and r["id"] in wanted)
+    vias = Counter(r.get("via") for r in answers.values() if "posted" in r and r["id"] in wanted)
     table = {
         "schema": uy.BREAKPOINTS_SCHEMA,
         "what": "Flickr photo id -> UPLOAD time (dates.posted / datePosted), never the capture date",
         "source": source_label(vias),
-        "sources": dict(sorted(vias.items())),
+        "source_counts": {str(v): n for v, n in sorted(vias.items(), key=lambda kv: str(kv[0]))},
         "sampled_from": "Megalith-10m photo ids: one per equal-count id stratum, both ends, and "
         f"{args.low_samples} log-spaced bands below the 5th-percentile id",
         "sampled_at": datetime.now(UTC).date().isoformat(),

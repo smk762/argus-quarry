@@ -2,6 +2,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
+import { shareMetadata } from "@/app/siteMetadata";
 import { RecordNav } from "@/components/RecordNav";
 import { Card, Code, Ext, Kv, SectionTitle, VerdictBadge } from "@/components/ui";
 import { bytes, dims, displayTitle, tape, type TapeRecord, subjectName } from "@/lib/tape";
@@ -15,8 +16,10 @@ export function generateStaticParams() {
 const find = (id: string) => tape.records.find((r) => r.id === id);
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
-  const r = find((await params).id);
-  return { title: r ? displayTitle(r.title) : "Candidate" };
+  const { id } = await params;
+  const r = find(id);
+  const title = r ? displayTitle(r.title) : "Candidate";
+  return { title, ...shareMetadata(`${title} · Argus Quarry demo`, `/record/${id}/`) };
 }
 
 export default async function RecordPage({ params }: { params: Promise<{ id: string }> }) {

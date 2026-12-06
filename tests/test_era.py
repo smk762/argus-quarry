@@ -32,6 +32,13 @@ def _prompts(sha: str = "test-prompts") -> ze.PromptSet:
     return ze.PromptSet(LABELS, matrix, np.zeros(len(LABELS), np.float32), 100.0, sha256=sha)
 
 
+def test_a_label_without_a_separator_is_era_unavailable_not_an_index_error():
+    labels = [*LABELS[:-1], "photo-1900"]
+    matrix = np.eye(len(labels), DIM, dtype=np.float32)
+    with pytest.raises(ze.EraUnavailable, match="separator"):
+        ze.PromptSet(labels, matrix, np.zeros(len(labels), np.float32), 100.0)
+
+
 def _label_of(i: int) -> str:
     return LABELS[i % len(LABELS)]
 
@@ -274,13 +281,23 @@ def test_a_sample_run_leaves_the_rest_unscored(cfg):
     assert archive.count(ArchiveQuery(clip_eras=list(ze.ERAS))) == 40
 
 
-def test_a_zero_row_limit_scores_nothing_and_a_negative_one_is_refused(tmp_path):
+def test_limit_rows_zero_is_a_noop_and_a_negative_limit_is_refused(tmp_path):
     path = tmp_path / "v.npy"
     np.save(path, _vectors()[:64])
-    built = ze.build_scores([path], tmp_path, "tiny", expected_rows=64, prompts=_prompts(), chunk_rows=32, limit_rows=0)
-    assert built["rows"] == 0 and built["total"] == 64  # not a silent full pass
+    # Nothing published yet: a zero-row run writes nothing at all.
+    built = ze.build_scores([path], tmp_path, "z", expected_rows=64, prompts=_prompts(), chunk_rows=32, limit_rows=0)
+    assert built["rows"] == 0 and built["total"] == 64
+    assert not ze.scores_path(tmp_path, "z").exists()
+    assert not (tmp_path / ".z.era.parts").exists()
+    # Scores already published: a zero-row run leaves them byte for byte.
+    ze.build_scores([path], tmp_path, "z", expected_rows=64, prompts=_prompts(), chunk_rows=32)
+    before = ze.scores_path(tmp_path, "z").read_bytes()
+    ze.build_scores([path], tmp_path, "z", expected_rows=64, prompts=_prompts(), chunk_rows=32, limit_rows=0)
+    assert ze.scores_path(tmp_path, "z").read_bytes() == before
+    assert ze.read_scores_meta(tmp_path, "z")["rows"] == 64
     with pytest.raises(ValueError, match="limit_rows"):
-        ze.build_scores([path], tmp_path, "tiny", expected_rows=64, prompts=_prompts(), chunk_rows=32, limit_rows=-1)
+        ze.build_scores([path], tmp_path, "n", expected_rows=64, prompts=_prompts(), chunk_rows=32, limit_rows=-1)
+    assert not ze.scores_path(tmp_path, "n").exists()
 
 
 def test_scores_for_other_embeddings_are_never_joined(cfg, tmp_path):

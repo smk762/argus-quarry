@@ -6,7 +6,9 @@ argus-studio ``/gallery`` view. Everything is read-only except one opt-in route,
 ``POST /archives/{name}/fetch``, which lands a slice through the normal ingest
 pipeline and is refused (403) unless ``QUARRY_ALLOW_FETCH=1`` — the demo-safe
 posture forge, proof and atlas share. A refused fetch still gets the slice JSON
-and the CLI command from ``GET /archives/{name}/slice``.
+and the CLI command from ``GET /archives/{name}/slice``. It writes only through
+``IngestEngine``, one fetch at a time (409 otherwise). ``tests/test_server.py``'s
+``OPT_IN_WRITE_ROUTES`` is the allow-list, so a new write route is added there on purpose.
 
 Routes:
 

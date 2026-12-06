@@ -250,9 +250,9 @@ def build_vector_index(
             tmp.write_text(json.dumps(meta, indent=2))
             _fsync_file(tmp)
             os.replace(tmp, pointer)
-            # The pointer names ``final`` from here on: a failure below must not delete it.
+            # Published: the pointer names ``final`` from here on, so a failure below (an fsync
+            # raising EIO, say) must never delete it, or the pointer would name a missing build.
             done = True
-            tmp = None
             _fsync_file(pointer)
             _fsync_dir(out_root)
             # Older builds are unreachable now. A server that still maps one keeps its open

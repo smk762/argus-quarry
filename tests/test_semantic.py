@@ -347,68 +347,46 @@ def test_build_cleanup_keeps_the_build_a_concurrent_publish_pointed_at(built, mo
 
 
 def test_index_files_are_durable_before_older_builds_are_deleted(tmp_path, monkeypatch):
-    import os
     import shutil
 
     path = tmp_path / "v.npy"
     np.save(path, np.eye(4, dtype=np.float32))
     out = tmp_path / "out"
     sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
-    events: list[object] = []
-    real_fsync, real_rmtree = os.fsync, shutil.rmtree
+    events: list[tuple[str, Path]] = []
+    real_rmtree = shutil.rmtree
 
-    def spy_fsync(fd):
-        events.append("fsync")
-        return real_fsync(fd)
-
-    def spy_rmtree(target, *a, **k):
-        events.append(("rmtree", Path(target).name))
-        return real_rmtree(target, *a, **k)
-
-    monkeypatch.setattr(os, "fsync", spy_fsync)
-    monkeypatch.setattr(shutil, "rmtree", spy_rmtree)
-    sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
-    assert "fsync" in events
-    removed = next(i for i, event in enumerate(events) if isinstance(event, tuple))
-    # Every fsync, not just the first: a late one would reopen the data-loss window.
-    assert max(i for i, event in enumerate(events) if event == "fsync") < removed
-
-
-def test_every_index_file_pointer_and_dir_is_synced_before_older_builds_are_deleted(tmp_path, monkeypatch):
-    synced: list[str] = []
-    real_file, real_dir, real_rmtree = sem._fsync_file, sem._fsync_dir, sem.shutil.rmtree
-    removed_at: list[int] = []
+    real_file, real_dir = sem._fsync_file, sem._fsync_dir
 
     def spy_file(p):
-        synced.append(str(p))
+        events.append(("fsync", Path(p)))
         return real_file(p)
 
     def spy_dir(p):
-        synced.append(str(p))
+        events.append(("fsync", Path(p)))
         return real_dir(p)
 
     def spy_rmtree(target, *a, **k):
-        removed_at.append(len(synced))
+        events.append(("rmtree", Path(target)))
         return real_rmtree(target, *a, **k)
 
-    path = tmp_path / "v.npy"
-    np.save(path, np.eye(4, dtype=np.float32))
-    out = tmp_path / "out"
-    sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
     monkeypatch.setattr(sem, "_fsync_file", spy_file)
     monkeypatch.setattr(sem, "_fsync_dir", spy_dir)
-    monkeypatch.setattr(sem.shutil, "rmtree", spy_rmtree)
+    monkeypatch.setattr(shutil, "rmtree", spy_rmtree)
     meta = sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
-    assert removed_at, "the older build was not removed"
-    before = set(synced[: removed_at[0]])
-    building = out / f".{meta['dir']}.building"  # fsynced before its rename to the build dir
-    files = {str(building / f) for f in ("vectors.f16.npy", "index.faiss", "meta.json")}
-    assert files <= before
-    assert {str(building), str(sem.pointer_path(out, "tiny")), str(out)} <= before
+    removed = next(i for i, (kind, _) in enumerate(events) if kind == "rmtree")
+    synced_before = {p.name for kind, p in events[:removed] if kind == "fsync"}
+    # Every index file, the build directory, the pointer and the directory holding it all reach
+    # disk before the first older build is deleted, not just one of them.
+    final = out / meta["dir"]
+    building = f".{final.name}.building"  # fsynced under its build name, then renamed
+    expected = {f.name for f in final.iterdir()} | {building, sem.pointer_path(out, "tiny").name, out.name}
+    assert expected <= synced_before, expected - synced_before
+    assert not any(kind == "fsync" for kind, _ in events[removed:])
 
 
 @pytest.mark.parametrize("failing", ["pointer", "dir"])
-def test_a_failed_fsync_after_the_pointer_flip_keeps_the_build_it_names(tmp_path, monkeypatch, failing):
+def test_a_failure_after_the_pointer_flip_keeps_the_build_it_names(tmp_path, monkeypatch, failing):
     path = tmp_path / "v.npy"
     np.save(path, np.eye(4, dtype=np.float32))
     out = tmp_path / "out"
@@ -416,42 +394,45 @@ def test_a_failed_fsync_after_the_pointer_flip_keeps_the_build_it_names(tmp_path
     pointer = sem.pointer_path(out, "tiny")
     real_file, real_dir = sem._fsync_file, sem._fsync_dir
 
-    def flaky_file(p):
+    def failing_file(p):
         if failing == "pointer" and Path(p) == pointer:
             raise OSError(5, "EIO")
         return real_file(p)
 
-    def flaky_dir(p):
+    def failing_dir(p):
         if failing == "dir" and Path(p) == out:
             raise OSError(5, "EIO")
         return real_dir(p)
 
-    monkeypatch.setattr(sem, "_fsync_file", flaky_file)
-    monkeypatch.setattr(sem, "_fsync_dir", flaky_dir)
+    monkeypatch.setattr(sem, "_fsync_file", failing_file)
+    monkeypatch.setattr(sem, "_fsync_dir", failing_dir)
     with pytest.raises(OSError):
         sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
-    current = sem.read_pointer(out, "tiny")
-    assert current is not None and (out / current["dir"]).is_dir()  # the pointer never names a deleted build
+    # The pointer was already flipped: the build it names must still be there.
+    raw = json.loads(sem.pointer_path(out, "tiny").read_text())
+    assert (out / raw["dir"]).is_dir()
+    assert sem.load_vector_index(out, "tiny") is not None
 
 
-def test_a_failed_pointer_write_leaves_no_temp_pointer_behind(tmp_path, monkeypatch):
+def test_a_failure_before_the_pointer_flip_leaves_no_temp_pointer(tmp_path, monkeypatch):
     path = tmp_path / "v.npy"
     np.save(path, np.eye(4, dtype=np.float32))
     out = tmp_path / "out"
     first = sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
-    pointer = sem.pointer_path(out, "tiny")
     real_file = sem._fsync_file
 
-    def flaky_file(p):
-        if Path(p).name.startswith(f".{pointer.name}."):
+    def failing_file(p):
+        if Path(p).name.startswith(".tiny.semantic.json."):
             raise OSError(28, "ENOSPC")
         return real_file(p)
 
-    monkeypatch.setattr(sem, "_fsync_file", flaky_file)
+    monkeypatch.setattr(sem, "_fsync_file", failing_file)
     with pytest.raises(OSError):
         sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
-    assert not list(out.glob(f".{pointer.name}.*"))
     assert sem.read_pointer(out, "tiny")["dir"] == first["dir"]
+    assert sorted(p.name for p in out.iterdir() if not p.name.endswith(".lock")) == sorted(
+        [first["dir"], "tiny.semantic.json"]
+    )
 
 
 # ── server ───────────────────────────────────────────────────────────────

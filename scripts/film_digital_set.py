@@ -33,6 +33,7 @@ import argparse
 import json
 import math
 import sys
+from collections import Counter
 from pathlib import Path
 
 import duckdb
@@ -152,7 +153,7 @@ def cmd_sample(args: argparse.Namespace) -> int:
         "what": "PD12M colour photos at the clip_era 1980-1999 / 2000-now boundary, for hand labels (#55)",
         "seed": args.seed,
         "prompts_sha256": ze.PROMPTS_SHA256,
-        "scored_rows": duckdb.execute(f"SELECT count(*) FROM read_parquet('{args.scores}')").fetchone()[0],
+        "scored_rows": duckdb.execute("SELECT count(*) FROM read_parquet(?)", [str(args.scores)]).fetchone()[0],
         "excluded_collections": list(EXCLUDED_COLLECTIONS),
         "quota": QUOTA,
         "population": population,
@@ -322,11 +323,11 @@ def cmd_report(args: argparse.Namespace) -> int:
         raise SystemExit(f"unknown label value(s): {unknown}")
     out = report(sample, labels)
     compare = args.compare or []
-    names = [p.name for p in compare]
+    names = Counter(path.name for path in compare)
     for path in compare:
         rater = json.loads(path.read_text())
-        # Keyed by file name, or by the path as given when two raters' files share a name.
-        key = path.name if names.count(path.name) == 1 else str(path)
+        # Keyed by basename, or by the path as given when two raters' files share one, so none overwrites another.
+        key = path.name if names[path.name] == 1 else str(path)
         out.setdefault("agreement", {})[key] = agreement(ref_labels, rater.get("labels", rater))
     print(json.dumps(out, indent=2))
     return 0
