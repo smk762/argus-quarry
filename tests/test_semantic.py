@@ -385,18 +385,26 @@ def test_index_files_are_durable_before_older_builds_are_deleted(tmp_path, monke
     assert not any(kind == "fsync" for kind, _ in events[removed:])
 
 
-def test_a_failure_after_the_pointer_flip_keeps_the_build_it_names(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failing", ["pointer", "dir"])
+def test_a_failure_after_the_pointer_flip_keeps_the_build_it_names(tmp_path, monkeypatch, failing):
     path = tmp_path / "v.npy"
     np.save(path, np.eye(4, dtype=np.float32))
     out = tmp_path / "out"
     sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
-    real_dir = sem._fsync_dir
+    pointer = sem.pointer_path(out, "tiny")
+    real_file, real_dir = sem._fsync_file, sem._fsync_dir
+
+    def failing_file(p):
+        if failing == "pointer" and Path(p) == pointer:
+            raise OSError(5, "EIO")
+        return real_file(p)
 
     def failing_dir(p):
-        if Path(p) == out:
+        if failing == "dir" and Path(p) == out:
             raise OSError(5, "EIO")
         return real_dir(p)
 
+    monkeypatch.setattr(sem, "_fsync_file", failing_file)
     monkeypatch.setattr(sem, "_fsync_dir", failing_dir)
     with pytest.raises(OSError):
         sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
