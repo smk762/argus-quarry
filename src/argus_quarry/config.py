@@ -34,8 +34,9 @@ class QuarryConfig(BaseModel):
     home: Path = Field(default_factory=lambda: Path("./quarry"))
 
     # Per-file resolution ceiling (Q3). The full-res remote_url is always
-    # kept in the DB, so a capped image can be re-fetched at original size later.
-    max_megapixels: float = 12.0
+    # kept in the DB, so a capped image can be re-fetched at original size later. 0 = no cap; NaN, infinity
+    # or a negative value is refused (NaN compares false, so it would silently turn the cap off).
+    max_megapixels: float = Field(default=12.0, ge=0, allow_inf_nan=False)
     # Per-download ceiling in bytes (0 = unlimited): a stream past it is aborted and the row
     # marked ``oversize``. A guard against runaway downloads, not a landing size: it is set
     # well above ordinary originals, which the megapixel cap downscales instead. An oversize

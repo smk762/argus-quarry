@@ -283,11 +283,31 @@ def test_max_file_mb_from_env(monkeypatch, tmp_path):
         QuarryConfig.from_env()
 
 
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "-1"])
+def test_max_megapixels_refuses_nan_infinity_and_negatives(monkeypatch, tmp_path, value):
+    """NaN compares false against every size, so it would silently disable the resolution cap."""
+    from argus_quarry.config import QuarryConfig
+
+    monkeypatch.setenv("QUARRY_HOME", str(tmp_path))
+    monkeypatch.setenv("QUARRY_MAX_MEGAPIXELS", value)
+    with pytest.raises(ValueError):
+        QuarryConfig.from_env()
+
+
+def test_max_megapixels_zero_means_no_cap(monkeypatch, tmp_path):
+    from argus_quarry.config import QuarryConfig
+
+    monkeypatch.setenv("QUARRY_HOME", str(tmp_path))
+    monkeypatch.setenv("QUARRY_MAX_MEGAPIXELS", "0")
+    assert QuarryConfig.from_env().max_megapixels == 0
+
+
 def test_max_gb_from_env(monkeypatch, tmp_path):
     from argus_quarry.config import QuarryConfig
 
     monkeypatch.setenv("QUARRY_HOME", str(tmp_path))
     assert QuarryConfig.from_env().max_total_bytes == 40 * 1024**3  # unset is the default ceiling, not unlimited
+    # 0 means unlimited, not a ceiling of nothing: ingest's budget check skips a cap of 0.
     monkeypatch.setenv("QUARRY_MAX_GB", "0")
     assert QuarryConfig.from_env().max_total_bytes == 0
     # A negative ceiling would stop every run before its first file.

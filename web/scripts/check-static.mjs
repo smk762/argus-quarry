@@ -9,8 +9,8 @@
 //     and there is no other file under tape/ (so nothing of a quarantined or excluded candidate can be fetched)
 //   - every record has its own page
 //   - every page but the not-found ones names its own absolute URL as its one canonical
-//   - no home or server path, private address or email address in any published text file (pages, the tape,
-//     stylesheets, scripts, data payloads, _headers)
+//   - no home or server path, private address or email address in any published file that isn't a binary format
+//     (pages, the tape, stylesheets, scripts, data payloads, _headers, and any other text, whatever its extension)
 //   - the whole export stays small (Cloudflare Pages caps a file at 25 MiB; this site aims under 30 MB in all)
 //
 //   node scripts/check-static.mjs [outDir]   (run by `npm run build`)
@@ -99,8 +99,10 @@ const SCRIPT_LOADS = [
   new RegExp(String.raw`\.setAttribute\s*\(\s*["'\x60](?:src|srcset|href|data|poster|background)["'\x60]\s*,\s*${STR}`, "g"),
 ];
 const DOCUMENT_WRITE = new RegExp(String.raw`\bdocument\.write(?:ln)?\s*\(\s*${STR}`, "g");
-// Every file in the export a browser or host reads as text: each is scanned for what must not be published.
-const TEXT_FILE = /(?:\.(?:html?|css|m?js|json|txt|map|svg|xml|webmanifest)|(?:^|[\\/])_(?:headers|redirects))$/i;
+// Files that can't carry readable text. Everything else in the export is scanned for what must not be published,
+// whatever its extension (or none): an allow-list of text formats would pass a .md, .csv or .yml silently.
+const BINARY_FILE = /\.(?:png|jpe?g|webp|gif|avif|ico|bmp|tiff?|woff2?|ttf|otf|eot|mp[34]|webm|ogg|wav|wasm|pdf|zip|gz|br|zst)$/i;
+const HTML_FILE = /\.html?$/i;
 // Attributes that make the browser fetch something. `href` counts everywhere but a plain link out (<a>, <area>).
 const LOADS = new Set(["src", "href", "xlink:href", "poster", "data", "background"]);
 const SRCSETS = new Set(["srcset", "imagesrcset"]);
@@ -162,6 +164,11 @@ function foreignLoads(html) {
   const found = [];
   const css = (where, text) => found.push(...foreignCss(where, text));
   for (const [tag, attrs] of tagsOf(html)) {
+    // <meta http-equiv="refresh" content="0; url=https://..."> sends the visitor (and a Referer) to another origin.
+    if (tag === "meta" && (attrs.get("http-equiv") ?? "").toLowerCase() === "refresh") {
+      const target = /\burl\s*=\s*["']?([^"';]*)/i.exec(attrs.get("content") ?? "")?.[1]?.trim();
+      if (target && isRemote(target)) found.push(`<meta refresh url=${target}>`);
+    }
     const rels = relTokens(attrs);
     const naming = tag === "link" && rels.length > 0 && rels.every((r) => NAMING_RELS.has(r));
     for (const [name, value] of attrs) {
@@ -181,7 +188,7 @@ function foreignLoads(html) {
   return found;
 }
 
-for (const file of files.filter((f) => f.endsWith(".html"))) {
+for (const file of files.filter((f) => HTML_FILE.test(f))) {
   const html = readFileSync(file, "utf8");
   if (!html.includes('http-equiv="Content-Security-Policy"')) problems.push(`${file} has no CSP <meta>`);
   for (const load of foreignLoads(html)) problems.push(`${file} loads from another origin: ${load.slice(0, 120)}`);
@@ -202,7 +209,7 @@ for (const file of files.filter((f) => f.toLowerCase().endsWith(".css") && !lsta
 }
 // Pages, the tape, stylesheets, JS chunks, RSC payloads and _headers alike: a path or address baked into any of them
 // is published whatever the CSP blocks.
-for (const file of files.filter((f) => TEXT_FILE.test(relative(out, f)) && !lstatSync(f).isSymbolicLink())) {
+for (const file of files.filter((f) => !BINARY_FILE.test(f) && !lstatSync(f).isSymbolicLink())) {
   for (const hit of opsecHits(readFileSync(file, "utf8"), denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
 }
 if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");
@@ -214,7 +221,14 @@ else {
   const text = readFileSync(tapeJson, "utf8");
   const tape = JSON.parse(text);
   const listed = new Set(["tape.json"]);
-  for (const record of tape.records) {
+  if (!Array.isArray(tape.records)) problems.push(`${tapeJson} has no records list`);
+  for (const record of Array.isArray(tape.records) ? tape.records : []) {
+    // A record missing what the checks read is a problem of its own, not a TypeError that hides every other one.
+    const missing = ["id", "verdict", "licence"].filter((k) => record?.[k] == null);
+    if (missing.length) {
+      problems.push(`tape record ${JSON.stringify(record?.id ?? record).slice(0, 60)} has no ${missing.join(", ")}`);
+      continue;
+    }
     if (record.category === "identity") problems.push(`${record.id} is an identity record`);
     const cleared = record.verdict === "landed" && ACCEPTED.has(record.licence.normalised);
     if (record.image) {

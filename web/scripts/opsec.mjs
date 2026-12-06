@@ -3,11 +3,17 @@
 // placeholders (<GPU_HOST>, <LAN_HOST>, ...) are fine; anything that names a
 // real machine, a home directory or a person is not.
 
+// An IPv4 address is bounded by what can't continue it (a digit, or a dot and a digit), not by \b: `host192.168.1.5`
+// and `ip_10.0.0.7` have no word boundary before the address, and must still be caught.
+const V4_START = String.raw`(?<![\d.])`;
+const V4_END = String.raw`(?!\d|\.\d)`;
+const v4 = (body) => new RegExp(`${V4_START}${body}${V4_END}`, "g");
+
 const PATTERNS = [
-  ["private IPv4 address", /\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b/g],
-  ["link-local IPv4 address", /\b169\.254\.\d{1,3}\.\d{1,3}\b/g],
+  ["private IPv4 address", v4(String.raw`(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}`)],
+  ["link-local IPv4 address", v4(String.raw`169\.254\.\d{1,3}\.\d{1,3}`)],
   // 100.64.0.0/10, the shared (CGNAT) range Tailscale and other overlay networks hand their nodes.
-  ["shared-address-space IPv4 address", /\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b/g],
+  ["shared-address-space IPv4 address", v4(String.raw`100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}`)],
   // fe80::/10 (fe80-febf) link-local and fc00::/7 unique-local.
   ["link-local or unique-local IPv6 address", /\b(?:fe[89ab][0-9a-f]|f[cd][0-9a-f]{2}):[0-9a-f:]*:[0-9a-f:]+\b/gi],
   // Either separator, so a Windows or WSL path (\home\alice, \\wsl$\Ubuntu\home\alice) is caught too.
@@ -15,7 +21,9 @@ const PATTERNS = [
   // Windows profiles, by drive letter; Windows paths are case-insensitive (c:\users\alice).
   ["home directory path", /\b[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][\w.-]+/gi],
   ["server path", /\/(?:srv|mnt|media|var\/www)\/[\w.-]+/g],
-  ["email address", /\b[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b/gi],
+  // Starts only where a local part can (nothing of one before it), and every part is length-bounded (RFC 5321's 64
+  // and 63), so a long run without an "@" (a hash, a base64 blob) is scanned in linear time, not quadratic.
+  ["email address", /(?<![\w.%+-])[\w.%+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){0,8}\.[a-z]{2,63}\b/gi],
 ];
 
 /** The private denylist, from the environment (a CI secret, never committed): one term per line or comma. */
