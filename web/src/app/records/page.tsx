@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 
-import { shareMetadata } from "@/app/siteMetadata";
+import { pageMetadata } from "@/app/siteMetadata";
 import { RecordList } from "@/components/RecordList";
 import { summaries, tape } from "@/lib/tape";
 
-export const metadata: Metadata = { title: "Candidates", ...shareMetadata("Candidates · Argus Quarry demo", "/records/") };
+export const metadata: Metadata = { title: "Candidates", ...pageMetadata("Candidates · Argus Quarry demo", "/records/") };
 
 export default function RecordsPage() {
   return (

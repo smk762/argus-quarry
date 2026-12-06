@@ -22,3 +22,16 @@ export function shareMetadata(title: string, path: string, description = DESCRIP
     twitter: { card: "summary_large_image", title, description, images: [{ url: OG_IMAGE.url, alt: OG_IMAGE.alt }] },
   };
 }
+
+/**
+ * A page's share tags plus its canonical URL: absolute (metadataBase) and with the trailing slash the export serves.
+ * It is set per page, never in the layout, or the 404 page would inherit the layout's and name "/" as its canonical.
+ * `/records/` is one static file whatever its query string, so its canonical covers every `?subject=` / `?status=`
+ * filter view too.
+ */
+export function pageMetadata(title: string, path: string, description = DESCRIPTION): Metadata {
+  return { ...shareMetadata(title, path, description), alternates: { canonical: path } };
+}
+
+/** The pages worth indexing, for the sitemap. A record page is demo data, thin and near-identical: noindex. */
+export const INDEXED_PATHS = ["/", "/records/"] as const;

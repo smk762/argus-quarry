@@ -32,6 +32,7 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- Hosted demo SEO (#78). The home page, `/records/` and every record page name their own absolute URL as `<link rel="canonical">`. `/records/` is one static file, so its canonical also covers every `?subject=` / `?status=` / `?category=` filter view. Record pages are `noindex, follow`. The export gains `sitemap.xml` (home and `/records/` only) and a `robots.txt` that points at it. `check-static` fails a page whose canonical is missing, duplicated or not its own URL, and no longer reads a naming `<link>` (canonical, alternate, ...) as a load from another origin.
 - A negative `QUARRY_MAX_GB` is refused, as a negative `QUARRY_MAX_FILE_MB` already was. The config and `.env.example` comments no longer say an unset `QUARRY_MAX_GB` means unlimited: unset keeps the 40 GB default the README documents.
 - A prompt set with no labels, or whose matrix or bias doesn't have one row (one value) per label, raises `EraUnavailable` when it is built. A mismatched bias used to broadcast silently and shift every score.
 - `scripts/calibrate_era.py`: rates over an empty set are `null` instead of `NaN`, so the report stays strict JSON.

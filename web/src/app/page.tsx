@@ -1,7 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 
+import { pageMetadata } from "@/app/siteMetadata";
 import { Card, Code, Kv, LINK, SectionTitle, VerdictBadge } from "@/components/ui";
 import { listHref, only, tape, type Verdict, VERDICTS } from "@/lib/tape";
+
+export const metadata: Metadata = pageMetadata("Argus Quarry demo", "/");
 
 const { recording: rec, summary } = tape;
 const minutes = (s: number) => (s < 90 ? `${s} seconds` : `${Math.round(s / 60)} minutes`);

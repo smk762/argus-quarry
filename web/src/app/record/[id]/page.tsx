@@ -2,7 +2,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
-import { shareMetadata } from "@/app/siteMetadata";
+import { pageMetadata } from "@/app/siteMetadata";
 import { RecordNav } from "@/components/RecordNav";
 import { Card, Code, Ext, Kv, SectionTitle, VerdictBadge } from "@/components/ui";
 import { bytes, dims, displayTitle, tape, type TapeRecord, subjectName } from "@/lib/tape";
@@ -19,7 +19,8 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const { id } = await params;
   const r = find(id);
   const title = r ? displayTitle(r.title) : "Candidate";
-  return { title, ...shareMetadata(`${title} · Argus Quarry demo`, `/record/${id}/`) };
+  // Canonical, but kept out of the index (and the sitemap): the links on it are still followed.
+  return { title, ...pageMetadata(`${title} · Argus Quarry demo`, `/record/${id}/`), robots: { index: false, follow: true } };
 }
 
 export default async function RecordPage({ params }: { params: Promise<{ id: string }> }) {
