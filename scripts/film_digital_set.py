@@ -39,6 +39,7 @@ from pathlib import Path
 import duckdb
 
 from argus_quarry.archives import era as ze
+from argus_quarry.archives.base import sql_path
 from argus_quarry.exif import SCAN, capture_medium, exif_device
 
 ERAS = ("1980-1999", "2000-now")
@@ -58,9 +59,10 @@ def band_of(conf: float) -> str:
 def draw(index: Path, scores: Path, seed: int) -> tuple[list[dict], dict[str, int]]:
     """Candidates per stratum (in a seeded order, OVERDRAW x quota) and every stratum's population."""
     con = duckdb.connect()
-    con.execute(f"ATTACH '{index}' AS ix (READ_ONLY)")
+    # ATTACH and a view's DDL take no bound parameters: the paths go in as escaped literals.
+    con.execute(f"ATTACH {sql_path(index)} AS ix (READ_ONLY)")
     con.execute(f"CREATE TEMP VIEW e AS {ze.era_join_sql(scores)}")
-    excluded = ", ".join(f"'{c}'" for c in EXCLUDED_COLLECTIONS)
+    excluded = ", ".join("?" * len(EXCLUDED_COLLECTIONS))
     con.execute(
         f"""
         CREATE TEMP TABLE pool AS
@@ -70,7 +72,8 @@ def draw(index: Path, scores: Path, seed: int) -> tuple[list[dict], dict[str, in
         FROM e JOIN ix.items i USING (pos)
         WHERE e.clip_kind = 'photo' AND e.clip_era IN ('1980-1999', '2000-now')
           AND i.tone IS DISTINCT FROM 'bw' AND i.collection NOT IN ({excluded})
-        """
+        """,
+        list(EXCLUDED_COLLECTIONS),
     )
     population = {
         f"{era}|{band}": n
