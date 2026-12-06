@@ -8,16 +8,17 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const SCRIPT = fileURLToPath(new URL("../../scripts/check-static.mjs", import.meta.url));
 const CSP = '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'">';
+const CANONICAL = (path: string) => `<link rel="canonical" href="https://quarry.dragonhound.dev${path}"/>`;
 const dirs: string[] = [];
 
-/** A passing export (one page, no records), plus `body` in the page's <body>. */
-function exportWith(body = ""): string {
+/** A passing export (one page, no records), plus `body` in the page's <body> and `head` in place of its canonical. */
+function exportWith(body = "", head = CANONICAL("/")): string {
   const out = mkdtempSync(join(tmpdir(), "check-static-"));
   dirs.push(out);
   mkdirSync(join(out, "tape"));
   writeFileSync(join(out, "tape", "tape.json"), JSON.stringify({ records: [] }));
   writeFileSync(join(out, "_headers"), "/*\n  X-Frame-Options: DENY\n");
-  writeFileSync(join(out, "index.html"), `<!doctype html><html><head>${CSP}</head><body>${body}</body></html>`);
+  writeFileSync(join(out, "index.html"), `<!doctype html><html><head>${CSP}${head}</head><body>${body}</body></html>`);
   return out;
 }
 
@@ -118,6 +119,32 @@ describe("check-static", () => {
     const { ok, stderr } = check(out);
     expect(ok).toBe(false);
     expect(stderr).toContain(path);
+  });
+
+  it("passes a page in a subfolder that names its own URL, and a not-found page that names none", () => {
+    const out = exportWith();
+    mkdirSync(join(out, "records"));
+    writeFileSync(join(out, "records", "index.html"), `<html><head>${CSP}${CANONICAL("/records/")}</head></html>`);
+    writeFileSync(join(out, "404.html"), `<html><head>${CSP}<meta name="robots" content="noindex"></head></html>`);
+    expect(check(out)).toEqual({ ok: true, stderr: "" });
+  });
+
+  it.each([
+    ["no canonical", "", "has 0 canonical links"],
+    ["two canonicals", CANONICAL("/") + CANONICAL("/"), "has 2 canonical links"],
+    ["another page's URL", CANONICAL("/records/"), "not its own absolute URL (/)"],
+    ["a relative URL", '<link rel="canonical" href="/">', "not its own absolute URL"],
+    ["a plain-http URL", '<link rel="canonical" href="http://quarry.dragonhound.dev/">', "not its own absolute URL"],
+  ])("refuses a page with %s as its canonical", (_, head, message) => {
+    const { ok, stderr } = check(exportWith("", head));
+    expect(ok).toBe(false);
+    expect(stderr).toContain(message);
+  });
+
+  it("still refuses a <link> that loads, whatever naming rel it also carries", () => {
+    const { ok, stderr } = check(exportWith('<link rel="alternate stylesheet" href="https://cdn.example.org/x.css">'));
+    expect(ok).toBe(false);
+    expect(stderr).toContain("loads from another origin");
   });
 
   it("refuses an email address in _headers", () => {

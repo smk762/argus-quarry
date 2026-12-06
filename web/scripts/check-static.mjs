@@ -8,6 +8,7 @@
 //   - an image file exists only for a record that landed with a PD or CC0 licence, every such record has its file,
 //     and there is no other file under tape/ (so nothing of a quarantined or excluded candidate can be fetched)
 //   - every record has its own page
+//   - every page but the not-found ones names its own absolute URL as its one canonical
 //   - no home or server path, private address or email address in any published text file (pages, the tape,
 //     stylesheets, scripts, data payloads, _headers)
 //   - the whole export stays small (Cloudflare Pages caps a file at 25 MiB; this site aims under 30 MB in all)
@@ -84,6 +85,29 @@ const TEXT_FILE = /(?:\.(?:html?|css|m?js|json|txt|map|svg|xml|webmanifest)|(?:^
 // Attributes that make the browser fetch something. `href` counts everywhere but a plain link out (<a>, <area>).
 const LOADS = new Set(["src", "href", "xlink:href", "poster", "data", "background"]);
 const SRCSETS = new Set(["srcset", "imagesrcset"]);
+// <link> rels that only describe a URL: the browser fetches nothing for them (a canonical names the page's own public
+// URL, absolute). A link loads if any one of its rel tokens is outside this set ("alternate stylesheet" does).
+const NAMING_RELS = new Set(["canonical", "alternate", "author", "license", "help", "next", "prev", "bookmark", "me"]);
+// Next's not-found pages: served for any missing path, so they have no URL of their own to name.
+const NOT_FOUND_PAGES = new Set(["404.html", "404/index.html", "_not-found/index.html"]);
+
+/** Every tag in `html` as its lowercased name and a map of its decoded attributes (the first of a repeated one). */
+function* tagsOf(html) {
+  for (const [, rawName, attrs] of html.matchAll(TAG)) {
+    const map = new Map();
+    for (const m of attrs.matchAll(ATTR)) {
+      const name = m[1].toLowerCase();
+      if (!map.has(name)) map.set(name, decodeHtml(m[2] ?? m[3] ?? m[4]));
+    }
+    yield [rawName.toLowerCase(), map];
+  }
+}
+
+const relTokens = (attrs) => (attrs.get("rel") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+
+/** The href of every <link rel="canonical"> in `html`. */
+const canonicalsOf = (html) =>
+  [...tagsOf(html)].filter(([tag, attrs]) => tag === "link" && relTokens(attrs).includes("canonical")).map(([, attrs]) => attrs.get("href") ?? "");
 
 /** Every url() or string @import in a stylesheet's `text` that loads from another origin. */
 function foreignCss(where, text) {
@@ -113,18 +137,17 @@ function foreignScript(body) {
 function foreignLoads(html) {
   const found = [];
   const css = (where, text) => found.push(...foreignCss(where, text));
-  for (const [, rawName, attrs] of html.matchAll(TAG)) {
-    const tag = rawName.toLowerCase();
-    for (const m of attrs.matchAll(ATTR)) {
-      const name = m[1].toLowerCase();
-      const value = decodeHtml(m[2] ?? m[3] ?? m[4]);
+  for (const [tag, attrs] of tagsOf(html)) {
+    const rels = relTokens(attrs);
+    const naming = tag === "link" && rels.length > 0 && rels.every((r) => NAMING_RELS.has(r));
+    for (const [name, value] of attrs) {
       if (name === "style") css(`<${tag} style>`, value);
       else if (SRCSETS.has(name)) {
         for (const candidate of value.split(",")) {
           const url = candidate.trim().split(/\s+/)[0];
           if (url && isRemote(url)) found.push(`<${tag} ${name}=${url}>`);
         }
-      } else if (LOADS.has(name) && !(name === "href" && (tag === "a" || tag === "area")) && isRemote(value)) {
+      } else if (LOADS.has(name) && !(name === "href" && (tag === "a" || tag === "area" || naming)) && isRemote(value)) {
         found.push(`<${tag} ${name}=${value}>`);
       }
     }
@@ -138,6 +161,15 @@ for (const file of files.filter((f) => f.endsWith(".html"))) {
   const html = readFileSync(file, "utf8");
   if (!html.includes('http-equiv="Content-Security-Policy"')) problems.push(`${file} has no CSP <meta>`);
   for (const load of foreignLoads(html)) problems.push(`${file} loads from another origin: ${load.slice(0, 120)}`);
+  const page = relative(out, file).split(/[\\/]/).join("/");
+  if (NOT_FOUND_PAGES.has(page)) continue;
+  // The page's own path as the export serves it (trailingSlash): index.html is /, records/index.html is /records/.
+  const own = `/${page.replace(/(?:^|\/)index\.html$/, "/").replace(/^\/+/, "")}`;
+  const canonicals = canonicalsOf(html);
+  if (canonicals.length !== 1) problems.push(`${file} has ${canonicals.length} canonical links, not one`);
+  else if (!/^https:\/\/[^/]+\//.test(canonicals[0]) || new URL(canonicals[0]).pathname !== own) {
+    problems.push(`${file} names ${canonicals[0].slice(0, 120)} as its canonical, not its own absolute URL (${own})`);
+  }
 }
 for (const file of files.filter((f) => f.toLowerCase().endsWith(".css") && !lstatSync(f).isSymbolicLink())) {
   for (const load of foreignCss("", readFileSync(file, "utf8"))) {
