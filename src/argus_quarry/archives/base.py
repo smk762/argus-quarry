@@ -537,7 +537,7 @@ class Archive(ABC):
         images = None
         if table.is_file():
             try:
-                images = _duckdb().execute(f"SELECT count(*) FROM read_parquet({sql_path(table)})").fetchone()[0]
+                images = _duckdb().execute("SELECT count(*) FROM read_parquet(?)", [str(table)]).fetchone()[0]
             except Exception:  # a half-written or foreign file: report it as not compiled
                 images = None
         return {

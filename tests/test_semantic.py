@@ -392,6 +392,7 @@ def test_a_failure_after_the_pointer_flip_keeps_the_build_it_names(tmp_path, mon
     out = tmp_path / "out"
     sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
     pointer = sem.pointer_path(out, "tiny")
+    old_dir = json.loads(pointer.read_text())["dir"]
     real_file, real_dir = sem._fsync_file, sem._fsync_dir
 
     def failing_file(p):
@@ -410,6 +411,7 @@ def test_a_failure_after_the_pointer_flip_keeps_the_build_it_names(tmp_path, mon
         sem.build_vector_index([path], out, "tiny", expected_rows=4, model="test", factory="Flat")
     # The pointer was already flipped: the build it names must still be there.
     raw = json.loads(sem.pointer_path(out, "tiny").read_text())
+    assert raw["dir"] != old_dir, "the fault fired before the flip, so this test proved nothing"
     assert (out / raw["dir"]).is_dir()
     assert sem.load_vector_index(out, "tiny") is not None
 
