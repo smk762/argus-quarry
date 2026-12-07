@@ -218,6 +218,17 @@ def test_compile_quotes_a_path_that_contains_a_quote(tmp_path):
     assert result["images"] == 1
 
 
+def test_museum_status_counts_a_compiled_table_under_a_quoted_path(tmp_path):
+    """The table's path is bound as a parameter, not formatted into the SQL (pack-argus-quarry-4f5d7342ea)."""
+    cfg = QuarryConfig(home=tmp_path / "o'brien", archive_dirs={"pd12m": _pd12m(tmp_path, [])})
+    archive = get_archive("pd12m", cfg)
+    assert archive.museum_status()["compiled"] is False
+    _harvested(cfg.archive_index_dir, [_met(1), _met(2)])
+    mu.compile_table(cfg.archive_index_dir, "pd12m")
+    status = archive.museum_status()
+    assert status["compiled"] is True and status["images"] == 2
+
+
 def _pd12m(tmp_path: Path, urls: list[str]) -> Path:
     """A PD12M archive (one parquet, no embeddings) whose S3 copies are named as PD12M names them."""
     root = tmp_path / "pd12m"
