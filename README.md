@@ -469,8 +469,8 @@ The server exposes the same thing over HTTP. Every route is `GET` except the fet
 
 ### Megalith mirror
 
-Flickr photos whose owners have since deleted them or made them private return
-404 / 410 / 403. [drawthingsai/megalith-10m](https://huggingface.co/datasets/drawthingsai/megalith-10m)
+Flickr photos whose owners have since deleted them return 404 / 410.
+[drawthingsai/megalith-10m](https://huggingface.co/datasets/drawthingsai/megalith-10m)
 holds ~9.4M of the 9.58M images as 1024px JPEGs in 959 tar shards (~1.9 TB), and
 Hugging Face serves byte ranges, so quarry can fetch a single image from its shard
 once it knows where the image sits in it:
@@ -490,10 +490,15 @@ in the archived `SOURCE.json`. They live under `$QUARRY_HOME/cache/archives/`
 `archives status` shows progress.
 
 Once indexed, a Megalith slice tries Flickr first and, if Flickr reports the photo
-gone (403 / 404 / 410), fetches the mirror copy instead. Other failures (timeouts,
-5xx) don't fall back. Set `"prefer_mirror": true` on a slice to fetch from the
-mirror first and touch Flickr only for photos the mirror lacks, which is kinder to
-Flickr for bulk pulls. The licence gate and SHA256 dedup apply as usual. A
+deleted (404 / 410), fetches the mirror copy instead. Other failures (timeouts,
+5xx) don't fall back. **A Flickr 403 means the owner made the photo private or
+restricted it: that photo never lands, from Flickr or the mirror.** The CC0 or
+public-domain dedication may be irrevocable, but quarry honours the owner's
+withdrawal; it is retried on the next run, so a photo made public again lands then.
+Set `"prefer_mirror": true` on a slice to fetch the bytes from the mirror first,
+which is kinder to Flickr for bulk pulls. Flickr still gets one `HEAD` per photo
+for its access signal: a 403 lands nothing, a 404 / 410 lands the mirror copy, and
+no answer at all (timeouts, 5xx) lands nothing, since the owner's wish is unknown. The licence gate and SHA256 dedup apply as usual. A
 photograph that came from the mirror keeps the Flickr image as its `remote_url` and
 records the pinned shard URL plus the byte range as its `fetched_from`
 (`https://huggingface.co/datasets/drawthingsai/megalith-10m/resolve/<rev>/00042.tar#bytes=START-END`),

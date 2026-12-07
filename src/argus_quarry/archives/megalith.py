@@ -120,8 +120,9 @@ class MegalithArchive(Archive):
     def records(self, spec: SliceSpec) -> Iterator[SourceRecord]:
         """The slice's records, each with its Drawthings mirror copy as an alternate.
 
-        Ingest falls back to the mirror when Flickr reports a photo gone (403/404/410),
-        or tries it first when the slice sets ``prefer_mirror``. Items the mirror lacks,
+        Ingest falls back to the mirror when Flickr reports a photo deleted (404/410),
+        or tries it first when the slice sets ``prefer_mirror`` (after a HEAD to Flickr).
+        A Flickr 403 (owner-restricted) never lands from the mirror. Items the mirror lacks,
         or every item before ``archives mirror-index`` has run, are Flickr-only.
         """
         records = list(super().records(spec))

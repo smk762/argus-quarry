@@ -356,12 +356,15 @@ Next.js frontend, so:
   operator runs `argus-quarry archives fetch slice.json`. The provenance routes
   below remain strictly read-only.
 - **Megalith mirror (2026-11, #16):** Flickr photos deleted since Megalith was
-  built return 404/410/403. `archives mirror-index` records where each image sits
+  built return 404/410. `archives mirror-index` records where each image sits
   in the Drawthings mirror's tar shards, and ingest falls back to a byte-range read
   of that member. The fallback is source-independent (`SourceRecord.alternates`),
   and `fetched_from` names the mirror that served the bytes. `remote_url` is never
   rewritten: it stays the full-resolution primary and the resume key, so resume
   doesn't depend on the mirror index or its pinned revision.
+  *2026-12:* a primary's 403 (owner made it private or restricted it) blocks every
+  mirror, and `prefer_mirror` asks the primary first with a `HEAD`, so a re-host
+  never overrides an owner's withdrawal.
 - **Semantic archive search (2026-11, #15):** PD12M's published CLIP ViT-L/14
   embeddings get a vector index next to the DuckDB one (`archives/semantic.py`):
   FAISS IVF-PQ for candidates, plus a local float16 copy for exact rescoring,

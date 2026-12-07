@@ -294,8 +294,9 @@ class SliceSpec(BaseModel):
     limit: int = Field(100, ge=1, le=SLICE_MAX)
     prefer_mirror: bool = Field(
         False,
-        description="Megalith: fetch from the Drawthings mirror first and Flickr only if the mirror lacks it "
-        "(kinder to Flickr for bulk pulls); ignored by archives without a mirror",
+        description="Megalith: fetch from the Drawthings mirror first and Flickr's bytes only if the mirror lacks "
+        "them (kinder to Flickr for bulk pulls). Flickr still gets a HEAD per photo: a 403 there (owner-restricted) "
+        "lands nothing. Ignored by archives without a mirror",
     )
 
     @field_validator("category")

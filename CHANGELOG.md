@@ -33,6 +33,7 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- **A Flickr photo its owner made private or restricted (HTTP 403) never lands from the Megalith mirror.** Only a deleted photo (404 / 410) falls back to the mirror. `prefer_mirror` still fetches the bytes from the mirror, but first sends Flickr one `HEAD` per photo: a 403 there, or no answer, lands nothing. Such rows are `failed`, so a rerun lands a photo its owner has made public again.
 - CI's web build and the demo deploy fail when the `OPSEC_DENYLIST` secret is empty, so the opsec scan can't pass without its private denylist. Fork and Dependabot PRs, which GitHub gives no repo secrets, build without it; they never deploy, and the deploy re-checks with it.
 - Pools that landed scans before `exif-scan` existed are relabelled on their next read-write open: an `exif` row whose `capture_medium` is `scan` becomes `exif-scan`, so `exif` only ever means the date the photograph was taken. Rows with no recorded device (landed before camera make and model were read) keep `exif` and cannot be told apart.
 - The ingest licence gate decides on the normalised licence it stores, so the licence a landed row records is exactly the one that was vetted.

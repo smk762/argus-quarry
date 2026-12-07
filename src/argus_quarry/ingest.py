@@ -13,8 +13,11 @@ filter. ``sha256`` is the only dedup key; ``phash`` is informational metadata an
 never dedups (near-dup is argus-curator's job).
 
 A record's alternates (mirrors) are tried only when the primary reports the bytes
-gone (``RemoteGone``: 403/404/410), or first when ``prefer_alternates`` is set; other
-failures don't fall back. ``remote_url`` is never rewritten: it stays the full-res
+deleted (``RemoteGone`` 404/410), or first when ``prefer_alternates`` is set; other
+failures don't fall back. A primary's ``403`` means its owner made the photo private or
+restricted it: that record never lands, from any mirror. ``prefer_alternates`` asks the
+primary first (one ``HEAD``) so a mirror can't skip that signal, and lands nothing
+when the primary can't answer. ``remote_url`` is never rewritten: it stays the full-res
 primary and the resume key, even when the megapixel cap downscales the landed file,
 and a mirror that served the bytes is recorded in ``fetched_from``. The pool budget
 (``$QUARRY_MAX_GB``) stops a run cleanly and resumably (:class:`BudgetReached`).
@@ -167,6 +170,11 @@ def _capture_date_source(captured_at: str | None, medium: str | None) -> str | N
     return "exif-scan" if medium == SCAN else "exif"
 
 
+#: A primary's "forbidden": the owner made the photo private or restricted it. Unlike 404/410 (deleted), it
+#: blocks every mirror: a re-host must not override the owner's withdrawal.
+RESTRICTED_STATUS = 403
+
+
 class IngestEngine:
     """Stateful ingester for one run — owns the running byte budget counter."""
 
@@ -223,6 +231,19 @@ class IngestEngine:
         self.store.set_status(photo_id, "downloading")
 
         candidates = self._candidates(record)
+        if record.prefer_alternates and record.alternates:
+            # A mirror tried first must not skip the primary's access signal, so the primary is asked (a HEAD,
+            # no bytes). Deleted: only the mirrors are left to try. No answer: the owner's wish is unknown.
+            try:
+                self.net.resolve_redirect(record.remote_url, source=record.source)
+            except RemoteGone as exc:
+                if exc.status == RESTRICTED_STATUS:
+                    return self._restricted(photo_id, record.remote_url)
+                candidates = candidates[:-1]  # the primary, last when alternates are preferred
+            except Exception as exc:
+                self.store.set_status(photo_id, "failed")
+                logger.warning("primary_access_unknown", url=record.remote_url, error=str(exc))
+                return IngestOutcome(status="failed", photo_id=photo_id, reason=f"primary access unknown: {exc}")
         for n, (url, rate_source) in enumerate(candidates, start=1):
             # One temp file per candidate: a mirror must never resume another host's partial. The hash
             # only names the file (stable across versions so a partial resumes), never vouches for it.
@@ -239,6 +260,8 @@ class IngestEngine:
                 )
             except RemoteGone as exc:
                 _discard_download(tmp)  # the bytes are gone: a partial of them is never resumable
+                if exc.status == RESTRICTED_STATUS and url == record.remote_url:
+                    return self._restricted(photo_id, url)
                 if n < len(candidates):
                     logger.info("remote_gone_trying_alternate", url=url, status=exc.status, next=candidates[n][0])
                     continue
@@ -319,6 +342,15 @@ class IngestEngine:
         )
 
     # ── helpers ─────────────────────────────────────────────────────
+    def _restricted(self, photo_id: int, url: str) -> IngestOutcome:
+        """The primary refused access (``403``): its owner withdrew it, so no mirror copy lands either.
+
+        ``failed``, not terminal: a rerun asks again, and lands it if the owner has made it public.
+        """
+        self.store.set_status(photo_id, "failed")
+        logger.info("restricted_by_owner", url=url)
+        return IngestOutcome(status="failed", photo_id=photo_id, reason=f"restricted: HTTP 403 for {url}")
+
     @staticmethod
     def _candidates(record: SourceRecord) -> list[tuple[str, str]]:
         """``(url, rate_source)`` in the order to try them."""
