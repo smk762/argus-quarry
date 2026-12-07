@@ -7,7 +7,7 @@ name: Deploy demo
 # Needs two repo secrets: CLOUDFLARE_API_TOKEN (Account > Cloudflare Pages > Edit) and CLOUDFLARE_ACCOUNT_ID.
 # Without them the run skips with a notice.
 #
-# OPSEC_DENYLIST (optional) is the deny-list the build re-checks against.
+# OPSEC_DENYLIST (required) is the deny-list the build re-checks against: a deploy without it fails.
 
 on:
   workflow_run:
@@ -66,7 +66,9 @@ jobs:
         working-directory: web
 
       - if: steps.plan.outputs.go == 'true'
-        run: make pages
+        run: |
+          test -n "$OPSEC_DENYLIST" || { echo "::error::the OPSEC_DENYLIST secret is empty or unset"; exit 1; }
+          make pages
         env:
           OPSEC_DENYLIST: ${{ secrets.OPSEC_DENYLIST }}
 

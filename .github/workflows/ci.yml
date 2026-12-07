@@ -72,6 +72,16 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      # The build's opsec scan checks the private denylist too; empty, it would pass checking nothing of it. GitHub
+      # withholds repo secrets from fork and Dependabot PRs, so those build without it: they never deploy, and the
+      # deploy build (pages.yml) re-checks with the denylist, which it requires.
+      - name: Require the opsec denylist
+        if: >-
+          github.actor != 'dependabot[bot]' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        run: test -n "$OPSEC_DENYLIST" || { echo "::error::the OPSEC_DENYLIST secret is empty or unset"; exit 1; }
+        env:
+          OPSEC_DENYLIST: ${{ secrets.OPSEC_DENYLIST }}
       - run: npm run build
         env:
           OPSEC_DENYLIST: ${{ secrets.OPSEC_DENYLIST }}
