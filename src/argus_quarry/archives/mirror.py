@@ -1,7 +1,8 @@
 """Megalith-10m's Drawthings mirror: 1024px JPEGs in tar shards, read one member at a time.
 
-Flickr photos that owners have since deleted or made private return 404/410 (or
-403). ``drawthingsai/megalith-10m`` holds ~9.4M of the 9.58M images as 1024px
+Flickr photos that owners have since deleted return 404/410; the mirror stands in
+for those. A 403 (made private or restricted) is the owner withdrawing the photo,
+so ingest never lands it from here. ``drawthingsai/megalith-10m`` holds ~9.4M of the 9.58M images as 1024px
 JPEGs in 959 tar shards (~1.9 GB each). Hugging Face serves byte ranges, so one
 image costs one ranged GET once its member's offset in the shard is known.
 

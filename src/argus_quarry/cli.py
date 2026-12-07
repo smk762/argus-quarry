@@ -393,7 +393,7 @@ def archives_mirror_index(
     rps: float = Option(20.0, "--rps", min=0.1, help="Range requests per second to the mirror, across workers"),
 ) -> None:
     """Index tar-member offsets in Megalith's Drawthings mirror (resumable), so slices can
-    fall back to it when a Flickr photo is gone. About one range read per image."""
+    fall back to it when a Flickr photo is deleted (never when its owner restricted it). About one range read per image."""
     from argus_quarry.archives.mirror import RATE_SOURCE, MegalithMirror
     from argus_quarry.config import QuarryConfig, SourceRate
     from argus_quarry.net import NetClient

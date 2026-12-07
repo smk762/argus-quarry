@@ -343,7 +343,7 @@ def test_deleted_flickr_photo_lands_from_the_mirror(mirror_env, images):
     assert len(rows) == 4  # no extra pending rows
 
 
-def test_prefer_mirror_skips_flickr(mirror_env, images):
+def test_prefer_mirror_fetches_from_the_mirror_and_only_asks_flickr(mirror_env, images):
     cfg, hub = mirror_env
     with _net(cfg, hub) as net:
         MegalithMirror(cfg).build(net)
@@ -356,8 +356,50 @@ def test_prefer_mirror_skips_flickr(mirror_env, images):
     assert all(rows[p].fetched_from.startswith("https://huggingface.co/") for p in ("9001", "9002", "9003"))
     assert all(rows[p].remote_url == _flickr(p) for p in images)  # full-res primary always kept
     assert rows["9004"].fetched_from is None  # not mirrored: Flickr is the only copy
-    flickr_hits = {url for _m, url, _r in hub.requests if "staticflickr" in url}
-    assert flickr_hits == {_flickr("9004")}
+    # Flickr's bytes are fetched only for the unmirrored photo; the mirrored ones get a HEAD for the access signal.
+    flickr_gets = {url for m, url, _r in hub.requests if "staticflickr" in url and m == "GET"}
+    flickr_heads = {url for m, url, _r in hub.requests if "staticflickr" in url and m == "HEAD"}
+    assert flickr_gets == {_flickr("9004")}
+    assert flickr_heads == {_flickr(p) for p in ("9001", "9002", "9003")}
+
+
+@pytest.mark.parametrize("prefer_mirror", [False, True])
+def test_a_photo_its_owner_restricted_never_lands_from_the_mirror(mirror_env, images, prefer_mirror):
+    """Flickr 403 = made private or restricted: the owner's withdrawal blocks the re-host too."""
+    cfg, hub = mirror_env
+    with _net(cfg, hub) as net:
+        MegalithMirror(cfg).build(net, shards=["00000"])
+    hub.flickr[_flickr("9001")] = 403
+    hub.requests.clear()
+    spec = SliceSpec(archive="megalith", subject="streets", query={"ids": ["9001"]}, prefer_mirror=prefer_mirror)
+    summary, rows = _land(cfg, hub, spec)
+    assert (summary.complete, summary.failed) == (0, 1)
+    assert rows["9001"].status == "failed" and rows["9001"].filename is None
+    assert hub.hits(CDN) == 0  # no mirror bytes read
+
+
+def test_prefer_mirror_lands_a_deleted_photo_without_fetching_flickr(mirror_env, images):
+    cfg, hub = mirror_env
+    with _net(cfg, hub) as net:
+        MegalithMirror(cfg).build(net, shards=["00000"])
+    hub.flickr[_flickr("9001")] = 410
+    hub.requests.clear()
+    spec = SliceSpec(archive="megalith", subject="streets", query={"ids": ["9001"]}, prefer_mirror=True)
+    summary, rows = _land(cfg, hub, spec)
+    assert summary.complete == 1 and rows["9001"].fetched_from.startswith("https://huggingface.co/")
+    assert [m for m, url, _r in hub.requests if "staticflickr" in url] == ["HEAD"]  # asked once, never re-fetched
+
+
+def test_prefer_mirror_lands_nothing_when_flickr_cannot_answer(mirror_env, images):
+    cfg, hub = mirror_env
+    with _net(cfg, hub) as net:
+        MegalithMirror(cfg).build(net, shards=["00000"])
+    hub.flickr[_flickr("9001")] = 500  # retried, then no answer: the owner's wish is unknown
+    hub.requests.clear()
+    spec = SliceSpec(archive="megalith", subject="streets", query={"ids": ["9001"]}, prefer_mirror=True)
+    summary, rows = _land(cfg, hub, spec)
+    assert (summary.complete, summary.failed) == (0, 1)
+    assert hub.hits(CDN) == 0
 
 
 def test_mirror_is_not_tried_when_flickr_fails_for_other_reasons(mirror_env):
