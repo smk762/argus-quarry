@@ -33,6 +33,7 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- CI's web build and the demo deploy fail when the `OPSEC_DENYLIST` secret is empty, so the opsec scan can't pass without its private denylist. Fork and Dependabot PRs, which GitHub gives no repo secrets, build without it; they never deploy, and the deploy re-checks with it.
 - Pools that landed scans before `exif-scan` existed are relabelled on their next read-write open: an `exif` row whose `capture_medium` is `scan` becomes `exif-scan`, so `exif` only ever means the date the photograph was taken. Rows with no recorded device (landed before camera make and model were read) keep `exif` and cannot be told apart.
 - The ingest licence gate decides on the normalised licence it stores, so the licence a landed row records is exactly the one that was vetted.
 - Opening a pool binds the index name it reads from the DB file into `pragma_index_info(?)`, instead of quoting it into SQL.
