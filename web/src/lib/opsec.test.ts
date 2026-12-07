@@ -55,6 +55,10 @@ describe("opsecHits", () => {
     expect(kinds("ends a sentence: 10.0.0.7.")).toEqual(["private IPv4 address"]);
   });
 
+  it("refuses a private IPv4 address after a dot that ends a name", () => {
+    expect(kinds("gpu.192.168.1.5 box.10.0.0.7")).toEqual(["private IPv4 address", "private IPv4 address"]);
+  });
+
   it("still finds an email address, and scans a long run without an @ in linear time", () => {
     expect(kinds("mail someone.else+tag@example.org now")).toEqual(["email address"]);
     // In a child with a deadline: the old pattern took ~5 s on 80k chars like these (quadratic backtracking).

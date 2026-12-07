@@ -361,6 +361,25 @@ def test_migration_adds_the_capture_date_columns_to_an_existing_pool(config):
         assert row.captured_at is None and row.captured_at_source is None
 
 
+def test_reopen_relabels_scanner_dates_landed_as_exif(config):
+    """Rows landed before `exif-scan` existed: a scanner's date is relabelled, a camera's stays `exif`."""
+    with ProvenanceStore(config.db_path) as store:
+        sid = store.upsert_subject(Subject(name="Albert_Einstein"))
+        for name, medium in (("scan", "scan"), ("cam", "digital"), ("unknown", None)):
+            rid = store.insert_pending(
+                Photograph(subject_id=sid, subject="Albert_Einstein", source="commons", source_url="https://x",
+                           licence="PD", remote_url=f"https://img/{name}.jpg")
+            )  # fmt: skip
+            store.mark_complete(
+                rid, filename=f"{name}.jpg", sha256=name, width=1, height=1, file_size=1,
+                captured_at="2001-02-03T04:05:06", captured_at_source="exif", capture_medium=medium,
+            )  # fmt: skip
+    with ProvenanceStore(config.db_path) as store:
+        assert store.get_by_remote_url("https://img/scan.jpg").captured_at_source == "exif-scan"
+        assert store.get_by_remote_url("https://img/cam.jpg").captured_at_source == "exif"
+        assert store.get_by_remote_url("https://img/unknown.jpg").captured_at_source == "exif"
+
+
 def test_migration_adds_the_capture_device_columns_to_an_existing_pool(config):
     """Pools from before EXIF devices gain the nullable columns in place; old rows read as unknown, never digital."""
     cols = ("camera_make", "camera_model", "capture_medium")

@@ -196,7 +196,10 @@ phash (nullable, informational) · remote_url · fetched_from (nullable) · stat
 captured_at (nullable, ISO 8601) · captured_at_source (nullable: `exif` | `exif-scan`, a scanner's date of the scan) ·
 camera_make · camera_model (nullable, EXIF `Make` / `Model`) · capture_medium (nullable: `digital` | `scan`)`
 
-- `sha256` is `UNIQUE` → exact-dup ingest is a no-op (idempotent reruns).
+- `sha256` is `UNIQUE` → exact-dup ingest is a no-op (idempotent reruns). A candidate whose bytes
+  are already landed keeps its own row, with its own `source`, `source_url`, `licence` and
+  `attribution`, in status `duplicate` with `sha256` left `NULL` (SQLite's `UNIQUE` admits many
+  `NULL`s). Only its file is dropped, so every source that offered the same bytes stays on record.
 - `status` tracks resumability: `pending | downloading | complete | failed`, plus
   the terminal `duplicate` (identical bytes already landed) and `quarantined`
   (no accepted licence) states.

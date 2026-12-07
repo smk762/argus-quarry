@@ -3,9 +3,10 @@
 // placeholders (<GPU_HOST>, <LAN_HOST>, ...) are fine; anything that names a
 // real machine, a home directory or a person is not.
 
-// An IPv4 address is bounded by what can't continue it (a digit, or a dot and a digit), not by \b: `host192.168.1.5`
-// and `ip_10.0.0.7` have no word boundary before the address, and must still be caught.
-const V4_START = String.raw`(?<![\d.])`;
+// An IPv4 address is bounded by what can't continue it (a digit, or a dot and a digit; before it, a digit and a dot),
+// not by \b: `host192.168.1.5`, `ip_10.0.0.7` and `box.10.0.0.7` have no such bound and must still be caught, while
+// `1.10.0.0.7` (a longer dotted number) is left alone.
+const V4_START = String.raw`(?<!\d|\d\.)`;
 const V4_END = String.raw`(?!\d|\.\d)`;
 const v4 = (body) => new RegExp(`${V4_START}${body}${V4_END}`, "g");
 

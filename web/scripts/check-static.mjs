@@ -83,8 +83,9 @@ function cssArgs(text, open) {
 }
 // `@import "x.css"`: the string form, which CSS_URL does not see (`@import url(...)` it does).
 const CSS_IMPORT = /@import\s+(?:"([^"]*)"|'([^']*)')/gi;
-// Inline scripts: the body of every <script> without a src (a src= one is an attribute load, checked as such).
-const INLINE_SCRIPT = /<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi;
+// Inline scripts: the body of every <script> without a src attribute (a src one is an attribute load, checked as such).
+// Its attributes are parsed, not searched, so `data-src=` or "src=" inside another value doesn't hide the body.
+const SCRIPT = /<script\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/script>/gi;
 // What an inline script would load, by the call or assignment that loads it, with a string-literal URL. A URL that is
 // only mentioned (a link in the RSC payload) loads nothing and is not matched; one built at runtime is the CSP's to
 // stop. `import x from "..."` and `import "..."` count as well as `import("...")`.
@@ -99,8 +100,10 @@ const SCRIPT_LOADS = [
   new RegExp(String.raw`\.setAttribute\s*\(\s*["'\x60](?:src|srcset|href|data|poster|background)["'\x60]\s*,\s*${STR}`, "g"),
 ];
 const DOCUMENT_WRITE = new RegExp(String.raw`\bdocument\.write(?:ln)?\s*\(\s*${STR}`, "g");
-// Files that can't carry readable text. Everything else in the export is scanned for what must not be published,
-// whatever its extension (or none): an allow-list of text formats would pass a .md, .csv or .yml silently.
+// Formats that can't carry readable text. Everything else in the export is scanned for what must not be published,
+// whatever its extension (or none): an allow-list of text formats would pass a .md, .csv or .yml silently. The
+// extension is only a hint: a file is skipped only if its bytes look binary too (a NUL early on), so text saved
+// under a .png or .webp name is still scanned.
 const BINARY_FILE = /\.(?:png|jpe?g|webp|gif|avif|ico|bmp|tiff?|woff2?|ttf|otf|eot|mp[34]|webm|ogg|wav|wasm|pdf|zip|gz|br|zst)$/i;
 const HTML_FILE = /\.html?$/i;
 // Attributes that make the browser fetch something. `href` counts everywhere but a plain link out (<a>, <area>).
@@ -112,16 +115,19 @@ const NAMING_RELS = new Set(["canonical", "alternate", "author", "license", "hel
 // Next's not-found pages: served for any missing path, so they have no URL of their own to name.
 const NOT_FOUND_PAGES = new Set(["404.html", "404/index.html", "_not-found/index.html"]);
 
-/** Every tag in `html` as its lowercased name and a map of its decoded attributes (the first of a repeated one). */
-function* tagsOf(html) {
-  for (const [, rawName, attrs] of html.matchAll(TAG)) {
-    const map = new Map();
-    for (const m of attrs.matchAll(ATTR)) {
-      const name = m[1].toLowerCase();
-      if (!map.has(name)) map.set(name, decodeHtml(m[2] ?? m[3] ?? m[4]));
-    }
-    yield [rawName.toLowerCase(), map];
+/** A tag's attribute text as a map of lowercased names to decoded values (the first of a repeated one). */
+function attrsOf(text) {
+  const map = new Map();
+  for (const m of text.matchAll(ATTR)) {
+    const name = m[1].toLowerCase();
+    if (!map.has(name)) map.set(name, decodeHtml(m[2] ?? m[3] ?? m[4]));
   }
+  return map;
+}
+
+/** Every tag in `html` as its lowercased name and a map of its decoded attributes. */
+function* tagsOf(html) {
+  for (const [, rawName, attrs] of html.matchAll(TAG)) yield [rawName.toLowerCase(), attrsOf(attrs)];
 }
 
 const relTokens = (attrs) => (attrs.get("rel") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -184,7 +190,7 @@ function foreignLoads(html) {
     }
   }
   for (const [, body] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) css("<style>", body);
-  for (const [, body] of html.matchAll(INLINE_SCRIPT)) found.push(...foreignScript(body));
+  for (const [, attrs, body] of html.matchAll(SCRIPT)) if (!attrsOf(attrs).has("src")) found.push(...foreignScript(body));
   return found;
 }
 
@@ -209,8 +215,10 @@ for (const file of files.filter((f) => f.toLowerCase().endsWith(".css") && !lsta
 }
 // Pages, the tape, stylesheets, JS chunks, RSC payloads and _headers alike: a path or address baked into any of them
 // is published whatever the CSP blocks.
-for (const file of files.filter((f) => !BINARY_FILE.test(f) && !lstatSync(f).isSymbolicLink())) {
-  for (const hit of opsecHits(readFileSync(file, "utf8"), denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
+for (const file of files.filter((f) => !lstatSync(f).isSymbolicLink())) {
+  const bytes = readFileSync(file);
+  if (BINARY_FILE.test(file) && bytes.subarray(0, 8192).includes(0)) continue;
+  for (const hit of opsecHits(bytes.toString("utf8"), denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
 }
 if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");
 
