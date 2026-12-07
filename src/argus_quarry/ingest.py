@@ -7,7 +7,7 @@ duplicate bytes (SHA256 ``UNIQUE``). The total-archive budget is enforced from
 an O(1) running byte counter seeded once from the DB. Files land under
 ``images/<category>/<subject>/`` so a single pool serves every LoRA workflow.
 
-Licence *policy* lives here alone (:func:`~argus_quarry.models.is_accepted_licence`):
+Licence *policy* lives here alone (:func:`~argus_quarry.models.normalise_licence`):
 downloaders and archives report the raw licence string on every candidate and never
 filter. ``sha256`` is the only dedup key; ``phash`` is informational metadata and
 never dedups (near-dup is argus-curator's job).
@@ -33,7 +33,7 @@ from PIL import Image
 
 from argus_quarry.config import QuarryConfig
 from argus_quarry.exif import SCAN, capture_medium, exif_device, exif_text
-from argus_quarry.models import Photograph, SourceRecord, Subject, is_accepted_licence, normalise_licence
+from argus_quarry.models import Photograph, SourceRecord, Subject, normalise_licence
 from argus_quarry.net import NetClient, RemoteGone, SizeCapExceeded, part_validator_path
 from argus_quarry.store import ProvenanceStore
 
@@ -191,7 +191,8 @@ class IngestEngine:
         return cap > 0 and (self._pool_bytes + extra) > cap
 
     def ingest_record(self, record: SourceRecord) -> IngestOutcome:
-        # 1. Licence gate — a record with no accepted licence never lands.
+        # 1. Licence gate — a record with no accepted licence never lands. The gate and the stored
+        # licence are this one value, so what provenance records is exactly what was vetted.
         canon = normalise_licence(record.licence)
         existing = self.store.get_by_remote_url(record.remote_url)
         if existing and existing.status in {"complete", "duplicate", "quarantined"}:
@@ -208,7 +209,7 @@ class IngestEngine:
             logger.warning("unsafe_path_component", url=record.remote_url, reason=unsafe)
             return IngestOutcome(status="failed", photo_id=existing.id if existing else None, reason=unsafe)
 
-        if not is_accepted_licence(record.licence):
+        if canon is None:
             self._quarantine(record, existing)
             logger.info("quarantined", url=record.remote_url, licence=record.licence)
             return IngestOutcome(status="quarantined", reason=f"licence={record.licence!r}")
@@ -218,7 +219,7 @@ class IngestEngine:
             raise BudgetReached(f"pool at {self._pool_bytes} bytes, cap {self.config.max_total_bytes}")
 
         subject_id = self._upsert_subject(record)
-        photo_id = existing.id if existing else self._insert_pending(record, subject_id, canon or record.licence)
+        photo_id = existing.id if existing else self._insert_pending(record, subject_id, canon)
         self.store.set_status(photo_id, "downloading")
 
         candidates = self._candidates(record)

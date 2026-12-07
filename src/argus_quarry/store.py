@@ -26,6 +26,7 @@ from pathlib import Path
 
 from argus_cortex.timestamps import utc_now_iso
 
+from argus_quarry.exif import SCAN
 from argus_quarry.models import DEFAULT_CATEGORY, Photograph, Subject, normalise_category
 
 
@@ -230,7 +231,8 @@ class ProvenanceStore:
         """True if `subjects` carries the pre-0.2 UNIQUE(name) instead of UNIQUE(name, category)."""
         for idx in self._conn.execute("PRAGMA index_list(subjects)"):
             if idx["unique"]:
-                cols = [r["name"] for r in self._conn.execute(f"PRAGMA index_info('{idx['name']}')")]
+                # Bound, not interpolated: the index name comes from the DB file, which may not be ours.
+                cols = [r["name"] for r in self._conn.execute("SELECT name FROM pragma_index_info(?)", (idx["name"],))]
                 if cols == ["name"]:
                     return True
         return False
@@ -367,6 +369,13 @@ class ProvenanceStore:
                 },
             )
         self._conn.executescript(_SCHEMA)
+        # A scanner's DateTimeOriginal dates the scan. Rows landed before that got its own label say
+        # `exif`; relabel those whose device is a scanner, so `exif` only ever means the shot's date.
+        self._conn.execute(
+            "UPDATE photographs SET captured_at_source = 'exif-scan' "
+            "WHERE captured_at_source = 'exif' AND capture_medium = ?",
+            (SCAN,),
+        )
         if legacy or self._conn.execute("PRAGMA user_version").fetchone()[0] == _RELOCATION_PENDING:
             self._relocate_legacy_files()  # idempotent: rows already moved are skipped
             self._conn.execute("PRAGMA user_version = 0")

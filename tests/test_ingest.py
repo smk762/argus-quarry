@@ -90,6 +90,10 @@ def test_exact_duplicate_bytes_are_deduped(config):
         # Only one file physically landed.
         files = list((config.images_dir / "identity" / "Albert_Einstein").glob("*"))
         assert len(files) == 1
+        # The duplicate's own provenance is kept on its row (DESIGN §5): only its file is dropped.
+        row = store.get_by_remote_url(b)
+        assert row.status == "duplicate" and row.sha256 is None
+        assert (row.source_url, row.licence) == (make_record(b).source_url, "PD")
 
 
 def test_a_matching_phash_never_dedups(config, monkeypatch):
@@ -131,6 +135,20 @@ def test_non_free_licence_is_quarantined(config):
         assert net.downloads == []  # never fetched
         row = store.get_by_remote_url(url)
         assert row.status == "quarantined"
+
+
+@pytest.mark.parametrize(
+    ("raw", "stored", "status"),
+    [("Public domain", "PD", "complete"), ("CC0 1.0", "CC0", "complete"), ("", "", "quarantined")],
+)
+def test_stored_licence_is_the_value_the_gate_vetted(config, raw, stored, status):
+    """A landed row records the canonical licence the gate accepted; a quarantined one keeps the raw label."""
+    url = "https://img/vetted.jpg"
+    net = FakeNet(assets={url: make_image_bytes(seed=5)})
+    with ProvenanceStore(config.db_path) as store:
+        out = IngestEngine(config, store, net).ingest_record(make_record(url, licence=raw))
+        assert out.status == status
+        assert store.get_by_remote_url(url).licence == stored
 
 
 def test_megapixel_cap_downscales(config):

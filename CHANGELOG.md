@@ -33,11 +33,16 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- Pools that landed scans before `exif-scan` existed are relabelled on their next read-write open: an `exif` row whose `capture_medium` is `scan` becomes `exif-scan`, so `exif` only ever means the date the photograph was taken. Rows with no recorded device (landed before camera make and model were read) keep `exif` and cannot be told apart.
+- The ingest licence gate decides on the normalised licence it stores, so the licence a landed row records is exactly the one that was vetted.
+- Opening a pool binds the index name it reads from the DB file into `pragma_index_info(?)`, instead of quoting it into SQL.
+- Hosted demo `check-static`: a file with an image, font or archive extension is skipped by the path-and-address scan only if its bytes look binary, and an inline `<script>` is scanned unless it has a real `src` attribute (`data-src=`, or "src=" inside another value, no longer hides its body).
+- Demo opsec gate: finds a private IPv4 address after a dot that ends a name (`gpu.192.168.1.5`, `box.10.0.0.7`).
 - `QUARRY_MAX_MEGAPIXELS` refuses NaN, infinity and negative values (NaN silently turned the resolution cap off). `0` still means no cap, now documented.
 - Hosted demo `check-static`: checks `.HTML` and `.htm` pages like `.html`, scans every published file except binary formats for paths and addresses (not only a list of text extensions), refuses a `<meta http-equiv="refresh">` to another origin, and reports a malformed tape record as a problem instead of crashing on it.
 - Demo opsec gate: finds a private IPv4 address glued to a word (`host192.168.1.5`, `ip_10.0.0.7`), and its email pattern runs in linear time on long runs without an `@` (it was quadratic).
 - CI's token is read-only (`permissions: contents: read`) for every job. A manual "Deploy demo" dispatch deploys only `dev` or a release tag, never a feature branch.
-- A scanner's EXIF `DateTimeOriginal` is recorded with `captured_at_source: "exif-scan"` instead of `"exif"`, in the provenance DB, the `/photos` API and the export sidecar. On a scan it dates the scan, not the shot, so a consumer that wants the date a photograph was taken reads only `exif`. Rows landed before this keep `exif`.
+- A scanner's EXIF `DateTimeOriginal` is recorded with `captured_at_source: "exif-scan"` instead of `"exif"`, in the provenance DB, the `/photos` API and the export sidecar. On a scan it dates the scan, not the shot, so a consumer that wants the date a photograph was taken reads only `exif`. Rows landed before this are relabelled on the pool's next read-write open when their `capture_medium` is `scan` (see below).
 - `scripts/record_tape.py`: 16-bit and float greyscale sources (`I;16`, `I`, `F`) are scaled to 8-bit for the demo thumbnail instead of clipped, which turned them almost all white.
 - Hosted demo `check-static`: also finds remote strings in CSS `image-set()`, `-webkit-image-set()`, `cross-fade()` and `src()`, and inline-script loads through `.href =` (not `location.href`) and `new Audio()`.
 - Release: re-running a tag's workflow skips wheel and sdist files already on PyPI and TestPyPI, so `github-release` still runs. A prerelease tag no longer moves the `ghcr.io` `latest` image.
