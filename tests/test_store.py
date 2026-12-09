@@ -418,3 +418,31 @@ def test_counts_by_groups_only_known_columns(config):
         assert store.counts_by("status", only_complete=False) == {"complete": 2, "pending": 1}
         with pytest.raises(ValueError, match="unsupported group column"):
             store.counts_by("licence; DROP TABLE photographs")
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        {"captured_at": "2001-02-03T04:05:06", "captured_at_source": "exif_scan"},
+        {"captured_at": "2001-02-03T04:05:06", "captured_at_source": "Scan"},
+        {"capture_medium": "Scan"},
+        {"capture_medium": "film"},
+    ],
+)
+def test_a_capture_label_outside_its_closed_set_is_refused_not_stored(config, labels):
+    with ProvenanceStore(config.db_path) as store:
+        rid = store.insert_pending(_photo(store.upsert_subject(Subject(name="A")), "https://img/l.jpg"))
+        with pytest.raises(ValueError, match="unknown capture"):
+            store.mark_complete(rid, filename="l.jpg", sha256="ll", width=1, height=1, file_size=1, **labels)
+        assert store.get_photograph(rid).status == "pending"
+
+
+def test_capture_labels_in_their_closed_sets_are_stored(config):
+    with ProvenanceStore(config.db_path) as store:
+        rid = store.insert_pending(_photo(store.upsert_subject(Subject(name="A")), "https://img/m.jpg"))
+        store.mark_complete(
+            rid, filename="m.jpg", sha256="mm", width=1, height=1, file_size=1,
+            captured_at="2001-02-03T04:05:06", captured_at_source="exif-scan", capture_medium="scan",
+        )  # fmt: skip
+        row = store.get_photograph(rid)
+    assert (row.captured_at_source, row.capture_medium) == ("exif-scan", "scan")

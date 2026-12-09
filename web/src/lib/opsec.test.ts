@@ -3,10 +3,20 @@ import { spawnSync } from "node:child_process";
 
 import { describe, expect, it } from "vitest";
 
-import { opsecHits } from "../../scripts/opsec.mjs";
+import { denylistFromEnv, opsecHits } from "../../scripts/opsec.mjs";
 
 const OPSEC = new URL("../../scripts/opsec.mjs", import.meta.url).href;
 const kinds = (text: string, denylist: string[] = []) => opsecHits(text, denylist).map((h) => h.kind);
+
+describe("denylistFromEnv", () => {
+  it("fails closed where the denylist is required and missing", () => {
+    for (const OPSEC_DENYLIST of [undefined, "", " , \n"]) {
+      expect(() => denylistFromEnv({ OPSEC_DENYLIST, OPSEC_DENYLIST_REQUIRED: "1" })).toThrow(/OPSEC_DENYLIST is empty/);
+    }
+    expect(denylistFromEnv({ OPSEC_DENYLIST: "alice, bob\ncarol", OPSEC_DENYLIST_REQUIRED: "1" })).toEqual(["alice", "bob", "carol"]);
+    expect(denylistFromEnv({})).toEqual([]); // a local run or a fork PR: not required
+  });
+});
 
 describe("opsecHits", () => {
   it("refuses a CGNAT / Tailscale address and keeps public 100.x addresses", () => {

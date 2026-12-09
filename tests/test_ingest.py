@@ -525,3 +525,56 @@ def test_fetch_summary_counts_only_outcome_statuses():
         with pytest.raises(ValueError, match="unknown ingest outcome status"):
             summary.record(IngestOutcome(status=status))
     assert summary.budget_reached is False
+
+
+class _GoneNet(FakeNet):
+    """FakeNet whose ``gone`` URLs answer 404 and whose ``broken`` URLs fail like a dropped connection."""
+
+    def __init__(self, assets, gone=(), broken=()):
+        super().__init__(assets=assets)
+        self.gone, self.broken = set(gone), set(broken)
+
+    def resolve_redirect(self, url, *, source="default"):
+        return url
+
+    def download(self, url, dest, *, source="default", max_bytes=None):
+        from argus_quarry.net import RemoteGone
+
+        if url in self.gone:
+            self.downloads.append(url)
+            raise RemoteGone(url, 404)
+        if url in self.broken:
+            self.downloads.append(url)
+            raise ConnectionError(f"reset by peer: {url}")
+        return super().download(url, dest, source=source, max_bytes=max_bytes)
+
+
+@pytest.mark.parametrize("prefer_alternates", [False, True])
+def test_a_mirror_that_fails_in_transit_moves_on_to_the_next_candidate(config, prefer_alternates):
+    from argus_quarry.models import Alternate
+
+    primary, m1, m2 = "https://img/p.jpg", "https://mirror1/p.jpg", "https://mirror2/p.jpg"
+    record = make_record(primary).model_copy(
+        update={
+            "alternates": [Alternate(remote_url=m1, rate_source="m1"), Alternate(remote_url=m2, rate_source="m2")],
+            "prefer_alternates": prefer_alternates,
+        }
+    )
+    net = _GoneNet({m2: make_image_bytes(seed=41)}, gone={primary}, broken={m1})
+    with ProvenanceStore(config.db_path) as store:
+        out = IngestEngine(config, store, net).ingest_record(record)
+    assert out.status == "complete", out
+    assert out.fetched_from == m2
+
+
+def test_a_primary_that_fails_in_transit_never_falls_back_to_a_mirror(config):
+    """The primary's answer could have been the owner's 403: with no answer, no mirror lands in its place."""
+    from argus_quarry.models import Alternate
+
+    primary, m1 = "https://img/q.jpg", "https://mirror1/q.jpg"
+    record = make_record(primary).model_copy(update={"alternates": [Alternate(remote_url=m1, rate_source="m1")]})
+    net = _GoneNet({m1: make_image_bytes(seed=42)}, broken={primary})
+    with ProvenanceStore(config.db_path) as store:
+        out = IngestEngine(config, store, net).ingest_record(record)
+    assert out.status == "failed"
+    assert net.downloads == [primary]

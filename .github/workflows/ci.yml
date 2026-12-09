@@ -26,6 +26,19 @@ jobs:
       - run: uvx ruff@0.15.20 check src/ tests/ scripts/
       - run: uvx ruff@0.15.20 format --check src/ tests/ scripts/
 
+  # uv.lock pins every dependency. Nothing installs from it (the image and CI take the pyproject ranges), so this is
+  # what keeps it true: a dependency change in pyproject.toml must come with `uv lock`.
+  lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # hatch-vcs reads the version from git history
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv lock --check
+
   changelog:
     # A release PR (into main) must carry a cut, dated CHANGELOG section newer than
     # the latest tag: the tag's GitHub Release takes its notes from it, and v0.4.0
@@ -85,6 +98,11 @@ jobs:
       - run: npm run build
         env:
           OPSEC_DENYLIST: ${{ secrets.OPSEC_DENYLIST }}
+          # The same condition as the step above: where the secret exists, the scan itself refuses to run without it.
+          OPSEC_DENYLIST_REQUIRED: >-
+            ${{ github.actor != 'dependabot[bot]' &&
+            (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+            && '1' || '0' }}
 
   # The Dragonhound shared design layer (web/vendor/dh) is vendored from dragonhound.dev/brand/v1 and must not be
   # edited here. A newer upstream version is only a warning (re-sync in its own PR).

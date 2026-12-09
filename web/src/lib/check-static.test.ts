@@ -94,6 +94,12 @@ describe("check-static", () => {
     ["a <style> cross-fade() string", "<style>a{background:cross-fade('a.png', 'https://cdn.example.org/b.png', 50%)}</style>"],
     ["a <style> src() string", '<style>a{background:src("https://cdn.example.org/b.png")}</style>'],
     ["an inline fetch behind a JS escape", '<script>fetch("\\x68ttps://api.example.org/x")</script>'],
+    // A template literal built at runtime still names its origin in its fixed head.
+    ["an inline fetch() of an interpolated template", "<script>fetch(`https://api.example.org/x/${id}`)</script>"],
+    ["an inline Image().src of an interpolated template", "<script>new Image().src = `//t.example.org/${id}.gif`</script>"],
+    // Not a load, but a form sends what a visitor types to the URL it names.
+    ["a form action", '<form action="https://collect.example.org/f"><input name="q"></form>'],
+    ["a button formaction", '<form><button formaction="//collect.example.org/f">go</button></form>'],
   ])("refuses %s from another origin", (_, html) => {
     const { ok, stderr } = check(exportWith(html));
     expect(ok).toBe(false);
@@ -185,6 +191,36 @@ describe("check-static", () => {
     expect(remote.ok).toBe(false);
     expect(remote.stderr).toContain("<meta refresh url=https://example.org/>");
     expect(check(exportWith("", CANONICAL("/") + '<meta http-equiv="Refresh" content="5;URL=/records/">'))).toEqual({ ok: true, stderr: "" });
+  });
+
+  it("passes a template literal whose head is this site's, and one with no head at all", () => {
+    const html = "<script>fetch(`/tape/${id}.json`); fetch(`${base}/x`); const s = `cost: $5`; fetch(`thumbs/${id}.webp`)</script>";
+    expect(check(exportWith(html))).toEqual({ ok: true, stderr: "" });
+  });
+
+  it("refuses a link-preview image on another origin, and passes one on the site's own", () => {
+    const own = '<meta property="og:image" content="https://quarry.dragonhound.dev/og.png"><meta name="twitter:image" content="/og.png">';
+    expect(check(exportWith("", CANONICAL("/") + own))).toEqual({ ok: true, stderr: "" });
+    for (const meta of [
+      '<meta property="og:image" content="https://upload.wikimedia.org/b.jpg">',
+      '<meta property="og:image:secure_url" content="//upload.wikimedia.org/b.jpg">',
+      '<meta name="twitter:image" content="https://upload.wikimedia.org/b.jpg">',
+    ]) {
+      const r = check(exportWith("", CANONICAL("/") + meta));
+      expect(r.ok, meta).toBe(false);
+      expect(r.stderr).toContain("content=");
+      expect(r.stderr).toContain("upload.wikimedia.org/b.jpg");
+    }
+  });
+
+  it("refuses a tape record id that is not a plain name, and builds no path from it", () => {
+    const out = exportWith(); // out/index.html exists: `..` would resolve the record page check to it
+    const licence = { raw: "Public domain", normalised: "PD" };
+    const records = ["..", "../x", "a/b", ".hidden"].map((id) => ({ id, verdict: "excluded", licence }));
+    writeFileSync(join(out, "tape", "tape.json"), JSON.stringify({ records }));
+    const { ok, stderr } = check(out);
+    expect(ok).toBe(false);
+    for (const id of ["..", "../x", "a/b", ".hidden"]) expect(stderr).toContain(`tape record id ${JSON.stringify(id)} is not a plain name`);
   });
 
   it("reports a malformed tape record as a problem instead of crashing", () => {

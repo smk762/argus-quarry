@@ -434,3 +434,63 @@ def test_a_thumbnail_that_fails_to_save_leaves_no_file_behind(tmp_path, monkeypa
     with pytest.raises(OSError):
         fds.thumbnail(src, dest)
     assert list(tmp_path.iterdir()) == [src]
+
+
+def _index_with(tmp_path, items: str, scores_sql: str):
+    import duckdb
+
+    from argus_quarry.archives.base import sql_path
+
+    index, scores = tmp_path / "pd12m.duckdb", tmp_path / "pd12m.era.parquet"
+    with duckdb.connect(str(index)) as con:
+        con.execute("CREATE TABLE items (pos BIGINT, id VARCHAR, url VARCHAR, collection VARCHAR, tone VARCHAR)")
+        con.execute(f"INSERT INTO items VALUES {items}")
+    duckdb.execute(f"COPY ({scores_sql}) TO {sql_path(scores)} (FORMAT parquet)")
+    return index, scores
+
+
+def test_draw_never_counts_a_row_with_no_confidence_as_high_confidence(tmp_path):
+    era = fds.ze.ERAS.index("2000-now")
+    index, scores = _index_with(
+        tmp_path,
+        "(0, 'a', 'u0', 'Flickr', 'color'), (1, 'b', 'u1', 'Flickr', 'color')",
+        f"SELECT range AS pos, {era} AS era, CASE WHEN range = 0 THEN 0.9 END AS era_conf, 0 AS kind,"
+        " 0.9 AS kind_conf FROM range(2)",
+    )
+    rows, population = fds.draw(index, scores, seed=1)
+    assert [r["id"] for r in rows] == ["a"]
+    assert population == {"2000-now|ge0.7": 1}
+
+
+def test_draw_keeps_a_row_with_no_collection(tmp_path):
+    era = fds.ze.ERAS.index("2000-now")
+    index, scores = _index_with(
+        tmp_path,
+        "(0, 'a', 'u0', NULL, 'color'), (1, 'b', 'u1', 'iNaturalist', 'color')",
+        f"SELECT range AS pos, {era} AS era, 0.9 AS era_conf, 0 AS kind, 0.9 AS kind_conf FROM range(2)",
+    )
+    rows, population = fds.draw(index, scores, seed=1)
+    assert [r["id"] for r in rows] == ["a"]
+    assert population == {"2000-now|ge0.7": 1}
+
+
+def test_draw_closes_its_connection(tmp_path, monkeypatch):
+    real = fds.duckdb.connect
+    opened = []
+
+    def connect(*a, **k):
+        con = real(*a, **k)
+        opened.append(con)
+        return con
+
+    monkeypatch.setattr(fds.duckdb, "connect", connect)
+    era = fds.ze.ERAS.index("2000-now")
+    index, scores = _index_with(
+        tmp_path,
+        "(0, 'a', 'u0', 'Flickr', 'color')",
+        f"SELECT range AS pos, {era} AS era, 0.9 AS era_conf, 0 AS kind, 0.9 AS kind_conf FROM range(1)",
+    )
+    fds.draw(index, scores, seed=1)
+    con = opened[-1]
+    with pytest.raises(fds.duckdb.ConnectionException):
+        con.execute("SELECT 1")

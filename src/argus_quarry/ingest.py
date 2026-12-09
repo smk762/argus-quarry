@@ -13,8 +13,9 @@ filter. ``sha256`` is the only dedup key; ``phash`` is informational metadata an
 never dedups (near-dup is argus-curator's job).
 
 A record's alternates (mirrors) are tried only when the primary reports the bytes
-deleted (``RemoteGone`` 404/410), or first when ``prefer_alternates`` is set; other
-failures don't fall back. A primary's ``403`` means its owner made the photo private or
+deleted (``RemoteGone`` 404/410), or first when ``prefer_alternates`` is set; the
+primary's other failures don't fall back. A mirror's failure, transient or not, moves
+on to the next candidate. A primary's ``403`` means its owner made the photo private or
 restricted it: that record never lands, from any mirror. ``prefer_alternates`` asks the
 primary first (one ``HEAD``) so a mirror can't skip that signal, and lands nothing
 when the primary can't answer. ``remote_url`` is never rewritten: it stays the full-res
@@ -206,8 +207,10 @@ class IngestEngine:
         return cap > 0 and (self._pool_bytes + extra) > cap
 
     def ingest_record(self, record: SourceRecord) -> IngestOutcome:
-        # 1. Licence gate — a record with no accepted licence never lands. The gate and the stored
-        # licence are this one value, so what provenance records is exactly what was vetted.
+        # 1. Licence gate — a record with no accepted licence never lands. For a row that lands, the gate
+        # and the stored licence are this one value, so what provenance records is exactly what was vetted.
+        # A quarantined row has no vetted value (that is why it is quarantined): it keeps the raw string the
+        # source reported, verbatim, as the record of what was refused (:meth:`_quarantine`).
         canon = normalise_licence(record.licence)
         existing = self.store.get_by_remote_url(record.remote_url)
         if existing and existing.status in {"complete", "duplicate", "quarantined"}:
@@ -279,6 +282,11 @@ class IngestEngine:
                 # A transient failure keeps its .part: the next attempt resumes it (NetClient only
                 # resumes a partial whose ETag/Last-Modified still matches). The temp file is never kept.
                 tmp.unlink(missing_ok=True)
+                if url != record.remote_url and n < len(candidates):
+                    # A mirror's failure says nothing about the photo: the next candidate may serve it. A
+                    # primary's does, as its answer could have been a 403: no mirror lands in its place.
+                    logger.info("mirror_failed_trying_next", url=url, error=str(exc), next=candidates[n][0])
+                    continue
                 self.store.set_status(photo_id, "failed")
                 logger.warning("download_failed", url=url, error=str(exc))
                 return IngestOutcome(status="failed", photo_id=photo_id, reason=str(exc))
@@ -405,6 +413,8 @@ class IngestEngine:
         )
 
     def _quarantine(self, record: SourceRecord, existing: Photograph | None) -> None:
+        """Record a refused candidate. Its ``licence`` is the source's raw string: the gate found no accepted
+        licence to normalise it to, and the raw string is what a reviewer needs to see why it was refused."""
         if existing is not None:
             self.store.set_status(existing.id, "quarantined")
             return

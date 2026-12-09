@@ -32,7 +32,11 @@ const list = (dir) =>
 const files = list(out);
 for (const file of files) if (lstatSync(file).isSymbolicLink()) problems.push(`${file} is a symlink`);
 const denylist = denylistFromEnv();
+// Empty, the private-term check passes everything: say so in the log (CI requires the secret where it has one).
+if (!denylist.length) console.log("check-static: OPSEC_DENYLIST is empty, so the private denylist is not checked");
 const ACCEPTED = new Set(["PD", "CC0"]);
+// A tape record id: letters, digits, `_` and `-`, with a `.` only after the first character (so never `.` or `..`).
+const SAFE_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
 
 // Another origin: protocol-relative or with a scheme other than data:/blob: (a page-relative path has neither). Leading
 // C0 controls and spaces are what a browser strips before parsing a URL; `\` reads as `/` in an http(s) URL.
@@ -88,8 +92,9 @@ const CSS_IMPORT = /@import\s+(?:"([^"]*)"|'([^']*)')/gi;
 const SCRIPT = /<script\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/script>/gi;
 // What an inline script would load, by the call or assignment that loads it, with a string-literal URL. A URL that is
 // only mentioned (a link in the RSC payload) loads nothing and is not matched; one built at runtime is the CSP's to
-// stop. `import x from "..."` and `import "..."` count as well as `import("...")`.
-const STR = String.raw`(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|\x60((?:[^\x60\\$]|\\.)*)\x60)`;
+// stop, but a template literal's fixed head (`https://host/${id}`, up to its first `${`) is matched: that names the
+// origin. `import x from "..."` and `import "..."` count as well as `import("...")`.
+const STR = String.raw`(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|\x60((?:[^\x60\\$]|\\.|\$(?!\{))*)(?:\x60|\$\{))`;
 const SCRIPT_LOADS = [
   new RegExp(String.raw`\b(?:fetch|import|importScripts|sendBeacon|new\s+(?:Worker|SharedWorker|EventSource|WebSocket|Audio))\s*\(\s*${STR}`, "g"),
   new RegExp(String.raw`\.open\s*\(\s*${STR}\s*,\s*${STR}`, "g"), // XMLHttpRequest: method, then URL
@@ -138,7 +143,11 @@ const verifiedBinary = (file, bytes) =>
   (SIGNATURES[/\.([^./\\]+)$/.exec(file)?.[1].toLowerCase()] ?? []).some((matches) => matches(bytes));
 const HTML_FILE = /\.html?$/i;
 // Attributes that make the browser fetch something. `href` counts everywhere but a plain link out (<a>, <area>).
-const LOADS = new Set(["src", "href", "xlink:href", "poster", "data", "background"]);
+// `action` / `formaction` load nothing but send what a visitor types there, which is as much an outbound publication.
+const LOADS = new Set(["src", "href", "xlink:href", "poster", "data", "background", "action", "formaction"]);
+// <meta> link-preview URLs: a crawler fetches them for any link to the page, so they must be the site's own (they are
+// absolute by spec, so a same-origin URL is allowed; the site's origin is its home page's canonical).
+const PREVIEW_META = /^(?:og:(?:image|video|audio)(?::(?:url|secure_url))?|twitter:(?:image|player)(?::src)?)$/;
 const SRCSETS = new Set(["srcset", "imagesrcset"]);
 // <link> rels that only describe a URL: the browser fetches nothing for them (a canonical names the page's own public
 // URL, absolute). A link loads if any one of its rel tokens is outside this set ("alternate stylesheet" does).
@@ -181,7 +190,7 @@ function foreignCss(where, text) {
 }
 
 /** Every string-literal URL an inline script's `body` would load from another origin. */
-function foreignScript(body) {
+function foreignScript(body, siteOrigin) {
   const found = [];
   const literal = (m) => {
     const groups = m.slice(1).filter((g) => g !== undefined);
@@ -191,13 +200,22 @@ function foreignScript(body) {
     for (const m of body.matchAll(pattern)) if (isRemote(literal(m))) found.push(`<script> ${m[0].slice(0, 100)}`);
   }
   for (const m of body.matchAll(DOCUMENT_WRITE)) {
-    for (const load of foreignLoads(literal(m))) found.push(`<script> document.write ${load}`);
+    for (const load of foreignLoads(literal(m), siteOrigin)) found.push(`<script> document.write ${load}`);
   }
   return found;
 }
 
-/** Every URL in `html` the page would load from another origin, as `<tag attr=url>` strings. */
-function foreignLoads(html) {
+/** Whether `url` is an absolute URL on `origin` (a malformed one is not). */
+const onOrigin = (url, origin) => {
+  try {
+    return origin !== undefined && new URL(url).origin === origin;
+  } catch {
+    return false;
+  }
+};
+
+/** Every URL in `html` the page would load from another origin than `siteOrigin`, as `<tag attr=url>` strings. */
+function foreignLoads(html, siteOrigin) {
   const found = [];
   const css = (where, text) => found.push(...foreignCss(where, text));
   for (const [tag, attrs] of tagsOf(html)) {
@@ -206,12 +224,17 @@ function foreignLoads(html) {
       const target = /\burl\s*=\s*["']?([^"';]*)/i.exec(attrs.get("content") ?? "")?.[1]?.trim();
       if (target && isRemote(target)) found.push(`<meta refresh url=${target}>`);
     }
+    const preview = (attrs.get("property") ?? attrs.get("name") ?? "").toLowerCase();
+    if (tag === "meta" && PREVIEW_META.test(preview)) {
+      const url = (attrs.get("content") ?? "").trim();
+      if (isRemote(url) && !onOrigin(url, siteOrigin)) found.push(`<meta ${preview} content=${url}>`);
+    }
     const rels = relTokens(attrs);
     const naming = tag === "link" && rels.length > 0 && rels.every((r) => NAMING_RELS.has(r));
     for (const [name, value] of attrs) {
       if (name === "style") css(`<${tag} style>`, value);
       // An <iframe srcdoc> is a whole document: whatever it loads, the page loads.
-      else if (name === "srcdoc") for (const load of foreignLoads(value)) found.push(`<${tag} srcdoc> ${load}`);
+      else if (name === "srcdoc") for (const load of foreignLoads(value, siteOrigin)) found.push(`<${tag} srcdoc> ${load}`);
       else if (SRCSETS.has(name)) {
         for (const candidate of value.split(",")) {
           const url = candidate.trim().split(/\s+/)[0];
@@ -223,14 +246,18 @@ function foreignLoads(html) {
     }
   }
   for (const [, body] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) css("<style>", body);
-  for (const [, attrs, body] of html.matchAll(SCRIPT)) if (!attrsOf(attrs).has("src")) found.push(...foreignScript(body));
+  for (const [, attrs, body] of html.matchAll(SCRIPT)) if (!attrsOf(attrs).has("src")) found.push(...foreignScript(body, siteOrigin));
   return found;
 }
 
+// The site's own origin, from its home page's one canonical (checked below like every page's).
+const home = join(out, "index.html");
+const homeCanonicals = existsSync(home) ? canonicalsOf(readFileSync(home, "utf8")) : [];
+const siteOrigin = homeCanonicals.length === 1 && /^https:\/\//.test(homeCanonicals[0]) ? new URL(homeCanonicals[0]).origin : undefined;
 for (const file of files.filter((f) => HTML_FILE.test(f))) {
   const html = readFileSync(file, "utf8");
   if (!html.includes('http-equiv="Content-Security-Policy"')) problems.push(`${file} has no CSP <meta>`);
-  for (const load of foreignLoads(html)) problems.push(`${file} loads from another origin: ${load.slice(0, 120)}`);
+  for (const load of foreignLoads(html, siteOrigin)) problems.push(`${file} loads from another origin: ${load.slice(0, 120)}`);
   const page = relative(out, file).split(/[\\/]/).join("/");
   if (NOT_FOUND_PAGES.has(page)) continue;
   // The page's own path as the export serves it (trailingSlash): index.html is /, records/index.html is /records/.
@@ -269,6 +296,12 @@ else {
     const missing = ["id", "verdict", "licence"].filter((k) => record?.[k] == null);
     if (missing.length) {
       problems.push(`tape record ${JSON.stringify(record?.id ?? record).slice(0, 60)} has no ${missing.join(", ")}`);
+      continue;
+    }
+    // The id names a page and a thumb on disk: one that isn't a plain name (`..`, a separator) could point a check at
+    // the wrong file, so it is a problem of its own and no path is built from it.
+    if (typeof record.id !== "string" || !SAFE_ID.test(record.id)) {
+      problems.push(`tape record id ${JSON.stringify(record.id).slice(0, 60)} is not a plain name`);
       continue;
     }
     if (record.category === "identity") problems.push(`${record.id} is an identity record`);
