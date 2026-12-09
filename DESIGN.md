@@ -202,7 +202,9 @@ camera_make · camera_model (nullable, EXIF `Make` / `Model`) · capture_medium 
   `NULL`s). Only its file is dropped, so every source that offered the same bytes stays on record.
 - `status` tracks resumability: `pending | downloading | complete | failed`, plus
   the terminal `duplicate` (identical bytes already landed) and `quarantined`
-  (no accepted licence) states.
+  (no accepted licence) states, and `oversize` (over `QUARRY_MAX_FILE_MB`, §7):
+  skipped on reruns until the cap is raised past the size it was cut at, then
+  fetched again. Exports publish only `complete`.
 - `phash` recorded opportunistically (cheap with Pillow+ImageHash) but **never**
   drives dedup here — that's curator's job.
 - SQLite in WAL mode; single writer, safe concurrent readers.
@@ -313,10 +315,18 @@ present so a single `up` can fetch-then-export:
 ```
 
 > Symlinks only resolve inside the container if both targets are mounted; since
-> the published tree points back into `/data/quarry/images`, the curator/lens
-> containers must also mount `QUARRY_HOME` **or** quarry should publish with
-> `--copy`. Simplest for the suite: curator/lens add the same
-> `${QUARRY_HOME}:/data/quarry` read-only mount. Documented in `.env.example`.
+> the published tree points back into `/data/quarry/images`, every container that
+> reads `DATASET_DIR` (curator, lens) also mounts `QUARRY_HOME` read-only, as the
+> demo's `compose.yaml` does:
+>
+> ```yaml
+>   argus-curator:            # and argus-lens, likewise
+>     volumes:
+>       - ${DATASET_DIR:-./data}:/data/images
+>       - ${QUARRY_HOME:-./quarry}:/data/quarry:ro   # so the published symlinks resolve
+> ```
+>
+> A consumer that can't mount it gets a tree published with `--copy` instead.
 
 Usage stays true to the suite's profile idiom:
 
@@ -355,6 +365,16 @@ Next.js frontend, so:
   `QUARRY_ALLOW_FETCH=1`; when off, the UI downloads the slice JSON and the
   operator runs `argus-quarry archives fetch slice.json`. The provenance routes
   below remain strictly read-only.
+  *What a client can send:* the body is a `SliceSpec` (`extra="forbid"`): the
+  archive, a search query, the category and subject to file under, a limit and
+  `prefer_mirror`. It carries no record: no `remote_url`, `licence`,
+  `source_url` or `attribution`. The server resolves the query against its own
+  local index and builds every `SourceRecord` from that index's rows, so a client
+  can neither name a URL to fetch nor assert a licence, and every record still
+  passes the licence gate. *What it does not have:* authentication. An armed
+  server lets anyone who can reach it fill the pool (up to `QUARRY_MAX_GB`) from
+  the archives' hosts, so it is armed only on a loopback or trusted network,
+  never on a public bind (README, "HTTP server").
 - **Megalith mirror (2026-11, #16):** Flickr photos deleted since Megalith was
   built return 404/410. `archives mirror-index` records where each image sits
   in the Drawthings mirror's tar shards, and ingest falls back to a byte-range read

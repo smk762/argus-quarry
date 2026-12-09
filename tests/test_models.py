@@ -96,3 +96,24 @@ def test_pre_0_2_aliases_stay_importable():
 
     assert argus_quarry.PortraitRecord is argus_quarry.SourceRecord and argus_quarry.Person is Subject
     assert callable(load_people)
+
+
+@pytest.mark.parametrize(
+    "url", ["file:///etc/passwd", "data:image/png;base64,AAAA", "ftp://host/a.jpg", "/srv/a.jpg", "https://", "img.jpg"]
+)
+def test_a_record_refuses_a_url_ingest_must_not_fetch(url):
+    from pydantic import ValidationError
+
+    from argus_quarry.models import Alternate, SourceRecord
+
+    with pytest.raises(ValidationError, match="not an http"):
+        SourceRecord(subject="x", remote_url=url, source="s", source_url="https://s", licence="PD")
+    with pytest.raises(ValidationError, match="not an http"):
+        Alternate(remote_url=url, rate_source="m")
+
+
+def test_a_record_keeps_an_http_url_with_its_byte_range():
+    from argus_quarry.models import Alternate
+
+    url = "https://huggingface.co/x/resolve/abc/00000.tar#bytes=0-9"
+    assert Alternate(remote_url=url, rate_source="m").remote_url == url

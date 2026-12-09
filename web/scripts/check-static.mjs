@@ -17,7 +17,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { denylistFromEnv, opsecHits } from "./opsec.mjs";
+import { denylistFromEnv, denylistHits, opsecHits } from "./opsec.mjs";
 
 const out = process.argv[2] ?? "out";
 const problems = [];
@@ -100,11 +100,42 @@ const SCRIPT_LOADS = [
   new RegExp(String.raw`\.setAttribute\s*\(\s*["'\x60](?:src|srcset|href|data|poster|background)["'\x60]\s*,\s*${STR}`, "g"),
 ];
 const DOCUMENT_WRITE = new RegExp(String.raw`\bdocument\.write(?:ln)?\s*\(\s*${STR}`, "g");
-// Formats that can't carry readable text. Everything else in the export is scanned for what must not be published,
-// whatever its extension (or none): an allow-list of text formats would pass a .md, .csv or .yml silently. The
-// extension is only a hint: a file is skipped only if its bytes look binary too (a NUL early on), so text saved
-// under a .png or .webp name is still scanned.
-const BINARY_FILE = /\.(?:png|jpe?g|webp|gif|avif|ico|bmp|tiff?|woff2?|ttf|otf|eot|mp[34]|webm|ogg|wav|wasm|pdf|zip|gz|br|zst)$/i;
+// Binary formats whose bytes the path/address patterns are not run over, each with the signature its bytes must start
+// with: a file is exempt only if it is what its extension says, so text (NUL bytes or not) saved under a .png or .webp
+// name is scanned. Everything else in the export is scanned whatever its extension (or none): an allow-list of text
+// formats would pass a .md, .csv or .yml silently. Formats with no reliable signature (.br, .eot) and PDFs (plain-text
+// metadata) are always scanned, and the private denylist is checked in every file, exempt or not.
+const at = (offset, ...bytes) => (b) => bytes.every((v, i) => b[offset + i] === v);
+const ascii = (offset, text) => at(offset, ...Buffer.from(text, "latin1"));
+const ftyp = ascii(4, "ftyp");
+const SIGNATURES = {
+  png: [at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)],
+  jpg: [at(0, 0xff, 0xd8, 0xff)],
+  jpeg: [at(0, 0xff, 0xd8, 0xff)],
+  gif: [ascii(0, "GIF87a"), ascii(0, "GIF89a")],
+  webp: [(b) => ascii(0, "RIFF")(b) && ascii(8, "WEBP")(b)],
+  avif: [ftyp],
+  ico: [at(0, 0, 0, 1, 0)],
+  bmp: [ascii(0, "BM")],
+  tif: [at(0, 0x49, 0x49, 0x2a, 0), at(0, 0x4d, 0x4d, 0, 0x2a)],
+  tiff: [at(0, 0x49, 0x49, 0x2a, 0), at(0, 0x4d, 0x4d, 0, 0x2a)],
+  woff: [ascii(0, "wOFF")],
+  woff2: [ascii(0, "wOF2")],
+  ttf: [at(0, 0, 1, 0, 0), ascii(0, "true")],
+  otf: [ascii(0, "OTTO")],
+  mp3: [ascii(0, "ID3"), (b) => b[0] === 0xff && (b[1] & 0xe0) === 0xe0],
+  mp4: [ftyp],
+  webm: [at(0, 0x1a, 0x45, 0xdf, 0xa3)],
+  ogg: [ascii(0, "OggS")],
+  wav: [(b) => ascii(0, "RIFF")(b) && ascii(8, "WAVE")(b)],
+  wasm: [at(0, 0, 0x61, 0x73, 0x6d)],
+  zip: [at(0, 0x50, 0x4b, 0x03, 0x04), at(0, 0x50, 0x4b, 0x05, 0x06)],
+  gz: [at(0, 0x1f, 0x8b)],
+  zst: [at(0, 0x28, 0xb5, 0x2f, 0xfd)],
+};
+/** Whether `bytes` are the binary format `file`'s extension names (by its signature), so the pattern scan may skip it. */
+const verifiedBinary = (file, bytes) =>
+  (SIGNATURES[/\.([^./\\]+)$/.exec(file)?.[1].toLowerCase()] ?? []).some((matches) => matches(bytes));
 const HTML_FILE = /\.html?$/i;
 // Attributes that make the browser fetch something. `href` counts everywhere but a plain link out (<a>, <area>).
 const LOADS = new Set(["src", "href", "xlink:href", "poster", "data", "background"]);
@@ -219,8 +250,9 @@ for (const file of files.filter((f) => f.toLowerCase().endsWith(".css") && !lsta
 // is published whatever the CSP blocks.
 for (const file of files.filter((f) => !lstatSync(f).isSymbolicLink())) {
   const bytes = readFileSync(file);
-  if (BINARY_FILE.test(file) && bytes.subarray(0, 8192).includes(0)) continue;
-  for (const hit of opsecHits(bytes.toString("utf8"), denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
+  const text = bytes.toString("utf8");
+  const hits = verifiedBinary(file, bytes) ? denylistHits(text, denylist) : opsecHits(text, denylist);
+  for (const hit of hits) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
 }
 if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");
 

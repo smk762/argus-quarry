@@ -370,7 +370,7 @@ class ProvenanceStore:
             )
         self._conn.executescript(_SCHEMA)
         # A scanner's DateTimeOriginal dates the scan. Rows landed before that got its own label say
-        # `exif`; relabel those whose device is a scanner, so `exif` only ever means the shot's date.
+        # `exif`; relabel those whose device is a scanner. (`exif` with no device recorded stays ambiguous by design.)
         self._conn.execute(
             "UPDATE photographs SET captured_at_source = 'exif-scan' "
             "WHERE captured_at_source = 'exif' AND capture_medium = ?",

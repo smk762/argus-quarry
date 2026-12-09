@@ -188,8 +188,10 @@ gives one, and `captured_at_source` is `exif`. It is read before a downscale or
 re-encode drops the metadata. Both stay `NULL` when the file states no
 trustworthy date (an unset `0000:00:00` clock, a date before 1826 or in the future).
 IFD0 `DateTime` (last modified) is never used. On a scan (`capture_medium` is
-`scan`), EXIF dates the scan, not the shot, so `captured_at_source` is `exif-scan`:
-read only `exif` for the date a photograph was taken. It exists only for landed files, so it doesn't filter the archives
+`scan`), EXIF dates the scan, not the shot, so `captured_at_source` is `exif-scan`.
+`exif` means the file names no scanner, not that it names a camera: a file with no `Make` / `Model` (or one from
+before devices were read) may still be a scan. For a date you can treat as the shot's, read `exif` where
+`capture_medium` is `digital`. It exists only for landed files, so it doesn't filter the archives
 (those use the caption `year` and `clip_era`). The export sidecar carries both fields.
 
 `camera_make` / `camera_model` are the device the landed file's EXIF names
@@ -232,6 +234,12 @@ Copy `.env.example` to `.env`. Key knobs:
 A tiny provenance API (FastAPI) over the raw pool. It is read-only apart from
 one opt-in route, the archive slice fetch, which is refused unless
 `QUARRY_ALLOW_FETCH=1` (see [Public-domain archives](#public-domain-archives)).
+
+> **The fetch route has no authentication.** Armed, it lets anyone who can reach the port fill the pool (up to
+> `QUARRY_MAX_GB`) and load the archives' hosts. `QUARRY_CORS_ORIGINS` only limits which *browser* pages may call it,
+> not who can. Arm it only on `127.0.0.1` or a trusted private network, never with `--host 0.0.0.0` or a published
+> port on a public interface. A client can't choose what lands: it sends a query, and the server builds every record
+> (URL, licence) from its own index, through the licence gate.
 It powers the
 [argus-studio](https://github.com/smk762/argus-studio) `/gallery` view, the same
 way `/curate` talks to argus-curator on `:8101`.

@@ -16,6 +16,7 @@ On disk everything is sorted into ``<category>/<subject>/`` subfolders.
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -161,6 +162,16 @@ class Subject(BaseModel):
         return out
 
 
+def fetchable_url(url: str) -> str:
+    """``url`` if ingest may fetch it: ``http``/``https`` with a host. Anything else (``file:``, ``data:``, ``ftp:``,
+    a bare path) is refused when the record is built, before ingest could try it. Which hosts are public is checked
+    where a server-side fetch connects, not here."""
+    parts = urlsplit(url)
+    if parts.scheme.lower() not in {"http", "https"} or not parts.hostname:
+        raise ValueError(f"not an http(s) URL with a host: {url[:120]!r}")
+    return url
+
+
 class Alternate(BaseModel):
     """Another place the same image's bytes can be fetched from (a mirror).
 
@@ -175,6 +186,11 @@ class Alternate(BaseModel):
     remote_url: str
     #: Rate-limit bucket for this host (``NetClient`` paces each source separately).
     rate_source: str
+
+    @field_validator("remote_url")
+    @classmethod
+    def _fetchable(cls, v: str) -> str:
+        return fetchable_url(v)
 
 
 class SourceRecord(BaseModel):
@@ -215,6 +231,11 @@ class SourceRecord(BaseModel):
     @classmethod
     def _normalise_category(cls, v: str) -> str:
         return normalise_category(v)
+
+    @field_validator("remote_url")
+    @classmethod
+    def _fetchable(cls, v: str) -> str:
+        return fetchable_url(v)
 
 
 class Photograph(BaseModel):

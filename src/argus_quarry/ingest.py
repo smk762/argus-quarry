@@ -165,7 +165,8 @@ def _exif_capture_date(image: Image.Image) -> str | None:
 
 def _capture_date_source(captured_at: str | None, medium: str | None) -> str | None:
     """Where ``captured_at`` came from. A scanner's ``DateTimeOriginal`` dates the scan, not the shot, so it is
-    ``exif-scan``: a consumer that wants the date the photograph was taken reads only ``exif``."""
+    ``exif-scan``. ``exif`` means no scanner is named, not that a camera is: a consumer that wants the shot's date
+    reads ``exif`` where ``capture_medium`` is ``digital``."""
     if not captured_at:
         return None
     return "exif-scan" if medium == SCAN else "exif"
@@ -174,6 +175,11 @@ def _capture_date_source(captured_at: str | None, medium: str | None) -> str | N
 #: A primary's "forbidden": the owner made the photo private or restricted it. Unlike 404/410 (deleted), it
 #: blocks every mirror: a re-host must not override the owner's withdrawal.
 RESTRICTED_STATUS = 403
+
+
+#: The most pixels a download may declare before it is decoded: Pillow's own decompression-bomb error point,
+#: stated here so the refusal is ours and comes before any decode. The megapixel cap then downscales what is left.
+MAX_DECODE_PIXELS = 2 * Image.MAX_IMAGE_PIXELS
 
 
 class IngestEngine:
@@ -318,6 +324,13 @@ class IngestEngine:
         if (folder / filename).exists():  # different bytes (sha256 is unique) sharing a short-hash name
             filename = self._pool_filename(record, owner.subject, sha256, landed.suffix, full_hash=True)
         dest = folder / filename
+        # The full-hash name is these bytes' own hash, so a file already there is either an orphan of them (a crash
+        # after the rename, before the row) and safe to replace, or something else under that name: never overwritten.
+        if dest.exists() and _sha256_file(dest) != sha256:
+            landed.unlink(missing_ok=True)
+            self.store.set_status(photo_id, "failed")
+            logger.warning("pool_name_taken", path=str(dest))
+            return IngestOutcome(status="failed", photo_id=photo_id, reason=f"pool file {filename} holds other bytes")
         dest.parent.mkdir(parents=True, exist_ok=True)
         landed.replace(dest)
 
@@ -409,9 +422,17 @@ class IngestEngine:
         bytes, other formats are re-encoded to PNG so a TIFF never lands named ``.jpg``.
         """
         with Image.open(src) as im:
-            im.load()
+            # The header's size, before any decode: the byte cap bounds only the compressed file, and a small one can
+            # declare huge dimensions. Over the ceiling it is refused unread; under the megapixel cap's target, a
+            # JPEG is decoded at reduced scale (draft) rather than in full and then shrunk.
             width, height = im.size
+            if width * height > MAX_DECODE_PIXELS:
+                raise ValueError(f"{width}x{height} is over the {MAX_DECODE_PIXELS:,}-pixel decode ceiling")
             mp = (width * height) / 1_000_000
+            if mp > self.config.max_megapixels > 0 and im.format == "JPEG":
+                scale = (self.config.max_megapixels / mp) ** 0.5
+                im.draft("RGB", (max(1, int(width * scale)), max(1, int(height * scale))))
+            im.load()
             meta = {"phash": _compute_phash(im), "captured_at": _exif_capture_date(im)}
             meta["camera_make"], meta["camera_model"] = exif_device(im)
 
@@ -455,7 +476,12 @@ class FetchSummary:
     failed: int = 0
     budget_reached: bool = False
 
+    #: The outcome statuses this counts: ``budget_reached`` is a flag, never a status.
+    COUNTED = frozenset({"complete", "skipped", "duplicate", "quarantined", "oversize", "failed"})
+
     def record(self, outcome: IngestOutcome) -> None:
+        if outcome.status not in self.COUNTED:
+            raise ValueError(f"unknown ingest outcome status {outcome.status!r}")
         setattr(self, outcome.status, getattr(self, outcome.status) + 1)
 
 

@@ -46,13 +46,40 @@ export function denylistFromEnv(env = process.env) {
  */
 export function opsecHits(text, denylist = []) {
   const hits = [];
-  const lineIn = (source, index) => source.slice(0, index).split("\n").length;
+  const lineIn = lineIndex(text);
   for (const [kind, pattern] of PATTERNS) {
-    for (const found of text.matchAll(pattern)) hits.push({ kind, match: found[0], line: lineIn(text, found.index) });
+    for (const found of text.matchAll(pattern)) hits.push({ kind, match: found[0], line: lineIn(found.index) });
   }
+  hits.push(...denylistHits(text, denylist));
+  return hits.sort((a, b) => a.line - b.line);
+}
+
+/** `index -> 1-based line` for `text`: the line starts are found once, then each lookup is a binary search. */
+function lineIndex(text) {
+  const starts = [0];
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
+  return (index) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= index) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + 1;
+  };
+}
+
+/**
+ * The denylist's hits alone, as `{ kind, match: "(withheld)", line }`: checked in every published file, binary or
+ * not, since a term the secret names is never a false positive worth skipping.
+ */
+export function denylistHits(text, denylist = []) {
+  const hits = [];
   // Lowercasing can change a string's length ("İ" becomes two code units), so a denylist index is an index into
   // `lower`, and its line is counted there; newlines are never touched by it.
   const lower = text.toLowerCase();
+  const lineIn = lineIndex(lower);
   for (const raw of denylist) {
     const term = raw.trim().toLowerCase();
     if (!term) continue; // an empty term matches everywhere and would never advance
@@ -60,9 +87,9 @@ export function opsecHits(text, denylist = []) {
     for (;;) {
       const index = lower.indexOf(term, from);
       if (index < 0) break;
-      hits.push({ kind: "denylisted term", match: "(withheld)", line: lineIn(lower, index) });
+      hits.push({ kind: "denylisted term", match: "(withheld)", line: lineIn(index) });
       from = index + term.length;
     }
   }
-  return hits.sort((a, b) => a.line - b.line);
+  return hits;
 }

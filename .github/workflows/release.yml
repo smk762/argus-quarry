@@ -197,11 +197,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          prerelease=""
+          prerelease="--prerelease=false"
           case "$tag" in *-*|*rc*|*a[0-9]*|*b[0-9]*) prerelease="--prerelease" ;; esac
           if gh release view "$tag" >/dev/null 2>&1; then
-            # Re-run of the workflow: refresh notes and assets rather than failing.
-            gh release edit "$tag" --notes-file notes.md
+            # Re-run of the workflow: refresh notes, assets and the prerelease flag rather than failing.
+            gh release edit "$tag" --notes-file notes.md $prerelease
             gh release upload "$tag" dist/* --clobber
           else
             gh release create "$tag" dist/* --verify-tag --title "$tag" --notes-file notes.md $prerelease

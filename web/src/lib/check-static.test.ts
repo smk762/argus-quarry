@@ -22,8 +22,8 @@ function exportWith(body = "", head = CANONICAL("/")): string {
   return out;
 }
 
-function check(out: string) {
-  const run = spawnSync(process.execPath, [SCRIPT, out], { encoding: "utf8", env: { ...process.env, OPSEC_DENYLIST: "" } });
+function check(out: string, denylist = "") {
+  const run = spawnSync(process.execPath, [SCRIPT, out], { encoding: "utf8", env: { ...process.env, OPSEC_DENYLIST: denylist } });
   return { ok: run.status === 0, stderr: run.stderr };
 }
 
@@ -222,6 +222,19 @@ describe("check-static", () => {
     expect(ok).toBe(false);
     expect(stderr).toContain("notes.png:1: home directory path");
     expect(stderr).not.toContain("real.png");
+  });
+
+  it("scans text with NUL bytes under an image name, and checks the denylist even in a real image", () => {
+    const out = exportWith();
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+    writeFileSync(join(out, "padded.png"), Buffer.concat([Buffer.from([0, 0, 0]), Buffer.from("\n/home/alice/build\n")]));
+    writeFileSync(join(out, "real.png"), Buffer.concat([png, Buffer.from(" made on gpu-box-7 by /home/alice ")]));
+    const { ok, stderr } = check(out, "gpu-box-7");
+    expect(ok).toBe(false);
+    expect(stderr).toContain("padded.png:2: home directory path"); // a NUL no longer exempts a file
+    expect(stderr).toMatch(/real\.png:\d+: denylisted term/); // the denylist reads every file
+    expect(stderr).not.toMatch(/real\.png:\d+: home directory path/); // a verified PNG skips only the patterns
+    expect(stderr).not.toContain("gpu-box-7");
   });
 
   it("scans an inline script whose other attributes mention src=", () => {
