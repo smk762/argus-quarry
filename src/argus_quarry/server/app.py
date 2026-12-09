@@ -78,7 +78,7 @@ from argus_quarry.archives import (
     split_collections,
 )
 from argus_quarry.config import QuarryConfig
-from argus_quarry.export import _safe_part
+from argus_quarry.export import _safe_part, likeness_mark
 from argus_quarry.models import DEFAULT_CATEGORY, Photograph
 from argus_quarry.store import ProvenanceStore, ProvenanceUnavailable, has_wal_content
 
@@ -125,7 +125,8 @@ _PHOTO_FIELDS = (
 
 def _photo_json(photo: Photograph) -> dict[str, Any]:
     data = photo.model_dump(mode="json")
-    return {k: data.get(k) for k in _PHOTO_FIELDS}
+    # A person photo carries the export sidecar's likeness mark here too, so reading the API can't skip it.
+    return {**{k: data.get(k) for k in _PHOTO_FIELDS}, **likeness_mark(photo.category)}
 
 
 def _split_csv(value: str | None) -> list[str] | None:

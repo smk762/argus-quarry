@@ -405,7 +405,12 @@ and never relocates files — so an unmigrated or absent pool reports `503`
 instead of being silently created or upgraded by a `GET`. It prefers a `mode=ro`
 URI (which tracks a live `fetch` through the WAL) and falls back to
 `immutable=1` only on a read-only *directory* where the `-shm` sidecar cannot be
-created, and only when no `-wal` exists for that mode to read past. The same
+created, and only when no `-wal` exists for that mode to read past. That check is
+made once, at open: `immutable=1` takes no locks and sees no change, so it is
+safe only while the pool is quiescent. Run no `fetch` against a pool served this
+way (a writer with its own writable mount included): give the server a writable
+directory, so `mode=ro` tracks the writer through the WAL, or stop the server
+for the run. The server logs which mode it opened. The same
 entry point backs the read-only CLI commands, so `stats` / `list` / `export` /
 `verify` work against a `:ro` `$QUARRY_HOME` too (issue #5).
 
