@@ -400,3 +400,20 @@ def test_migration_adds_the_capture_device_columns_to_an_existing_pool(config):
         assert all(store._column_exists("photographs", col) for col in cols)
         row = store.get_by_remote_url("https://img/old.jpg")
         assert (row.camera_make, row.camera_model, row.capture_medium) == (None, None, None)
+
+
+def test_counts_by_groups_only_known_columns(config):
+    with ProvenanceStore(config.db_path) as store:
+        sid = store.upsert_subject(Subject(name="Albert_Einstein"))
+        for n, (licence, done) in enumerate((("PD", True), ("CC0", True), ("PD", False))):
+            rid = store.insert_pending(
+                Photograph(subject_id=sid, subject="Albert_Einstein", source="commons", source_url="https://x",
+                           licence=licence, remote_url=f"https://img/{n}.jpg")
+            )  # fmt: skip
+            if done:
+                store.mark_complete(rid, filename=f"{n}.jpg", sha256=str(n), width=1, height=1, file_size=1)
+        assert store.counts_by("licence") == {"PD": 1, "CC0": 1}  # complete rows only, by default
+        assert store.counts_by("licence", only_complete=False) == {"PD": 2, "CC0": 1}
+        assert store.counts_by("status", only_complete=False) == {"complete": 2, "pending": 1}
+        with pytest.raises(ValueError, match="unsupported group column"):
+            store.counts_by("licence; DROP TABLE photographs")

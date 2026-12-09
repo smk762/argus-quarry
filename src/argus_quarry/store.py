@@ -619,14 +619,22 @@ class ProvenanceStore:
             for r in self._conn.execute(q, params)
         ]
 
+    #: One literal query per groupable column: nothing a caller passes is ever spliced into SQL.
+    #: The bound flag is "count every row", so ``only_complete`` needs no second query text.
+    _COUNTS_BY = {
+        "source": "SELECT source AS k, COUNT(*) AS n FROM photographs WHERE ? OR status = 'complete' GROUP BY source",
+        "licence": "SELECT licence AS k, COUNT(*) AS n FROM photographs WHERE ? OR status = 'complete' GROUP BY licence",
+        "status": "SELECT status AS k, COUNT(*) AS n FROM photographs WHERE ? OR status = 'complete' GROUP BY status",
+        "category": (
+            "SELECT category AS k, COUNT(*) AS n FROM photographs WHERE ? OR status = 'complete' GROUP BY category"
+        ),
+    }
+
     def counts_by(self, column: str, *, only_complete: bool = True) -> dict[str, int]:
-        if column not in {"source", "licence", "status", "category"}:
+        q = self._COUNTS_BY.get(column)
+        if q is None:
             raise ValueError(f"unsupported group column: {column}")
-        q = f"SELECT {column} AS k, COUNT(*) AS n FROM photographs"
-        if only_complete:
-            q += " WHERE status = 'complete'"
-        q += f" GROUP BY {column}"
-        return {(r["k"] or "?"): int(r["n"]) for r in self._conn.execute(q)}
+        return {(r["k"] or "?"): int(r["n"]) for r in self._conn.execute(q, (not only_complete,))}
 
     def stats(self) -> dict[str, object]:
         total = int(self._conn.execute("SELECT COUNT(*) AS n FROM photographs").fetchone()["n"])

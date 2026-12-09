@@ -34,6 +34,10 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 ### Fixed
 
 - A Megalith item whose photo page URL names no Flickr owner gets no photographer and an attribution that names only the dataset, instead of an empty photographer and `Flickr user  via Megalith-10m`.
+- `scripts/film_digital_set.py`: the drawn candidates come back grouped by stratum in their seeded order, so walking them to replace rejects picks the same images on every run with the same seed.
+- `ProvenanceStore.counts_by` runs one literal query per groupable column (`source`, `licence`, `status`, `category`); no column name is spliced into SQL.
+- Demo opsec gate: finds a home path behind a host (`rsync box:/home/alice`, `scp gpu:/root/keys`, `file:/Users/bob`), and a link-local or unique-local IPv6 address glued to a word (`ip_fe80::1`, `nodefd00::2`) or ending in a colon (`fd00::`).
+- Hosted demo `check-static`: scans an `<iframe srcdoc>` for loads from another origin, and reports a tape record whose `image` has no string `src` instead of crashing.
 - **A Flickr photo its owner made private or restricted (HTTP 403) never lands from the Megalith mirror.** Only a deleted photo (404 / 410) falls back to the mirror. `prefer_mirror` still fetches the bytes from the mirror, but first sends Flickr one `HEAD` per photo: a 403 there, or no answer, lands nothing. Such rows are `failed`, so a rerun lands a photo its owner has made public again.
 - CI's web build and the demo deploy fail when the `OPSEC_DENYLIST` secret is empty, so the opsec scan can't pass without its private denylist. Fork and Dependabot PRs, which GitHub gives no repo secrets, build without it; they never deploy, and the deploy re-checks with it.
 - Pools that landed scans before `exif-scan` existed are relabelled on their next read-write open: an `exif` row whose `capture_medium` is `scan` becomes `exif-scan`, so `exif` only ever means the date the photograph was taken. Rows with no recorded device (landed before camera make and model were read) keep `exif` and cannot be told apart.

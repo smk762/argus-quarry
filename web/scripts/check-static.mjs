@@ -179,6 +179,8 @@ function foreignLoads(html) {
     const naming = tag === "link" && rels.length > 0 && rels.every((r) => NAMING_RELS.has(r));
     for (const [name, value] of attrs) {
       if (name === "style") css(`<${tag} style>`, value);
+      // An <iframe srcdoc> is a whole document: whatever it loads, the page loads.
+      else if (name === "srcdoc") for (const load of foreignLoads(value)) found.push(`<${tag} srcdoc> ${load}`);
       else if (SRCSETS.has(name)) {
         for (const candidate of value.split(",")) {
           const url = candidate.trim().split(/\s+/)[0];
@@ -239,7 +241,10 @@ else {
     }
     if (record.category === "identity") problems.push(`${record.id} is an identity record`);
     const cleared = record.verdict === "landed" && ACCEPTED.has(record.licence.normalised);
-    if (record.image) {
+    if (record.image && typeof record.image.src !== "string") {
+      // Reported, not thrown: a TypeError from join() would hide every other problem.
+      problems.push(`${record.id}: malformed image ${JSON.stringify(record.image).slice(0, 60)}`);
+    } else if (record.image) {
       if (!cleared) problems.push(`${record.id} is ${record.verdict} (${record.licence.raw}) but has an image`);
       if (record.image.src !== `thumbs/${record.id}.webp`) problems.push(`${record.id}: unexpected image path ${record.image.src}`);
       listed.add(record.image.src);
