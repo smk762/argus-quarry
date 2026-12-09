@@ -197,6 +197,23 @@ describe("check-static", () => {
     expect(stderr).not.toContain("TypeError");
   });
 
+  it("reports a record with a malformed image instead of crashing", () => {
+    const out = exportWith();
+    const licence = { raw: "CC0", normalised: "CC0" };
+    const records = [true, {}, { src: null }].map((image, i) => ({ id: `r${i}`, verdict: "landed", licence, image }));
+    writeFileSync(join(out, "tape", "tape.json"), JSON.stringify({ records }));
+    const { ok, stderr } = check(out);
+    expect(ok).toBe(false);
+    for (const id of ["r0", "r1", "r2"]) expect(stderr).toContain(`${id}: malformed image`);
+    expect(stderr).not.toContain("ERR_INVALID_ARG_TYPE");
+  });
+
+  it("refuses an iframe srcdoc that loads from another origin", () => {
+    const r = check(exportWith(`<iframe srcdoc="<img src=&quot;https://evil.example/a.png&quot;>"></iframe>`));
+    expect(r.ok).toBe(false);
+    expect(r.stderr).toContain("<iframe srcdoc> <img src=https://evil.example/a.png>");
+  });
+
   it("scans a file with an image extension whose bytes are text", () => {
     const out = exportWith();
     writeFileSync(join(out, "notes.png"), "left by /home/alice/build\n");

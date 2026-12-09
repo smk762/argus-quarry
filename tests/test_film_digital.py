@@ -318,6 +318,38 @@ def test_draw_reads_an_index_whose_path_has_a_quote_and_leaves_out_excluded_coll
     assert population == {"2000-now|ge0.7": 1}
 
 
+def test_draw_returns_each_stratum_in_its_seeded_order(tmp_path):
+    """Callers walk the overdrawn candidates in order to replace rejects: the order must follow the seed."""
+    import duckdb
+
+    from argus_quarry.archives.base import sql_path
+
+    index, scores = tmp_path / "pd12m.duckdb", tmp_path / "pd12m.era.parquet"
+    n = 400
+    with duckdb.connect(str(index)) as con:
+        con.execute(
+            "CREATE TABLE items AS SELECT range AS pos, 'id' || range AS id, 'u' || range AS url,"
+            f" 'Flickr' AS collection, 'color' AS tone FROM range({n})"
+        )
+    eras = [fds.ze.ERAS.index(e) for e in fds.ERAS]
+    duckdb.execute(
+        f"COPY (SELECT range AS pos, CASE WHEN range % 2 = 0 THEN {eras[0]} ELSE {eras[1]} END AS era,"
+        " [0.3, 0.6, 0.9][range % 3 + 1] AS era_conf, 0 AS kind, 0.9 AS kind_conf"
+        f" FROM range({n})) TO {sql_path(scores)} (FORMAT parquet)"
+    )
+    rows, _ = fds.draw(index, scores, seed=7)
+    strata = [(r["clip_era"], r["band"]) for r in rows]
+    assert strata == sorted(strata)  # grouped by stratum, never interleaved
+    with duckdb.connect() as con:
+        rank = dict(
+            con.execute("SELECT id, hash(id, 7::BIGINT) FROM unnest(?) t(id)", [[r["id"] for r in rows]]).fetchall()
+        )
+    for stratum in set(strata):
+        ids = [r["id"] for r in rows if (r["clip_era"], r["band"]) == stratum]
+        assert ids == sorted(ids, key=lambda i: (rank[i], i))
+    assert fds.draw(index, scores, seed=7)[0] == rows
+
+
 def test_a_stratum_that_drew_no_candidates_is_reported_short_by_its_whole_quota():
     kept = {f"2000-now|{b}": [{}] * fds.QUOTA["2000-now"] for b, _lo, _hi in fds.BANDS}
     kept["1980-1999|ge0.7"] = [{}] * (fds.QUOTA["1980-1999"] - 1)  # one short; the other 1980-1999 bands drew nothing

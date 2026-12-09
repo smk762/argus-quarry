@@ -84,8 +84,10 @@ def draw(index: Path, scores: Path, seed: int) -> tuple[list[dict], dict[str, in
         SELECT id, url, collection, clip_era, clip_era_conf, band FROM pool
         QUALIFY row_number() OVER (PARTITION BY clip_era, band ORDER BY hash(id, ?::BIGINT))
                 <= CASE clip_era WHEN '2000-now' THEN ? ELSE ? END
+        -- The seeded order is the order callers walk to replace rejects: the QUALIFY only picks the rows.
+        ORDER BY clip_era, band, hash(id, ?::BIGINT), id
         """,
-        [seed, math.ceil(QUOTA["2000-now"] * OVERDRAW), math.ceil(QUOTA["1980-1999"] * OVERDRAW)],
+        [seed, math.ceil(QUOTA["2000-now"] * OVERDRAW), math.ceil(QUOTA["1980-1999"] * OVERDRAW), seed],
     ).fetchall()
     cols = ("id", "url", "collection", "clip_era", "clip_era_conf", "band")
     return [dict(zip(cols, r, strict=True)) for r in rows], population

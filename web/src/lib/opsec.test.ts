@@ -55,6 +55,20 @@ describe("opsecHits", () => {
     expect(kinds("ends a sentence: 10.0.0.7.")).toEqual(["private IPv4 address"]);
   });
 
+  it("refuses a remote home path after host:, and reports a Windows profile once", () => {
+    for (const text of ["rsync -a dragon:/home/smk/data", "scp box:/root/keys", "file:/Users/bob", "D:/home/x"]) {
+      expect(kinds(text)).toEqual(["home directory path"]);
+    }
+    expect(kinds("C:\\Users\\alice")).toEqual(["home directory path"]);
+  });
+
+  it("refuses a link-local or unique-local IPv6 address glued to a word or ending in a colon", () => {
+    for (const text of ["ip_fe80::1", "hostfd12::5", "nodefd00::2", "fd00::"]) {
+      expect(kinds(text)).toEqual(["link-local or unique-local IPv6 address"]);
+    }
+    expect(kinds("2001:db8::fe80:1 and sha abcdef0123456789")).toEqual([]);
+  });
+
   it("refuses a private IPv4 address after a dot that ends a name", () => {
     expect(kinds("gpu.192.168.1.5 box.10.0.0.7")).toEqual(["private IPv4 address", "private IPv4 address"]);
   });

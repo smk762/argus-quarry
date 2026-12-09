@@ -15,10 +15,14 @@ const PATTERNS = [
   ["link-local IPv4 address", v4(String.raw`169\.254\.\d{1,3}\.\d{1,3}`)],
   // 100.64.0.0/10, the shared (CGNAT) range Tailscale and other overlay networks hand their nodes.
   ["shared-address-space IPv4 address", v4(String.raw`100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}`)],
-  // fe80::/10 (fe80-febf) link-local and fc00::/7 unique-local.
-  ["link-local or unique-local IPv6 address", /\b(?:fe[89ab][0-9a-f]|f[cd][0-9a-f]{2}):[0-9a-f:]*:[0-9a-f:]+\b/gi],
-  // Either separator, so a Windows or WSL path (\home\alice, \\wsl$\Ubuntu\home\alice) is caught too.
-  ["home directory path", /(?<![A-Za-z]:)(?:[\\/]home[\\/]|[\\/]Users[\\/]|[\\/]root[\\/]|~[\\/])[\w.-]+/g],
+  // fe80::/10 (fe80-febf) link-local and fc00::/7 unique-local. Bounded like IPv4, not by \b: `ip_fe80::1` and
+  // `nodefd00::2` are glued to a word, and `fd00::` ends in a colon. Only a digit or colon before it would make it part
+  // of a longer address or number; a letter before it is a name it is glued to.
+  ["link-local or unique-local IPv6 address", /(?<![\d:])(?:fe[89ab][0-9a-f]|f[cd][0-9a-f]{2}):[0-9a-f:]*:[0-9a-f:]*/gi],
+  // Either separator, so a Windows or WSL path (\home\alice, \\wsl$\Ubuntu\home\alice) is caught too, and a remote one
+  // (`rsync box:/home/alice`, `file:/Users/bob`). Only `C:\Users` behind a lone drive letter is left to the pattern
+  // below, so it isn't reported twice; `/home` and `/root` are always caught here.
+  ["home directory path", /(?:[\\/]home[\\/]|(?<!(?<!\w)[A-Za-z]:)[\\/]Users[\\/]|[\\/]root[\\/]|~[\\/])[\w.-]+/g],
   // Windows profiles, by drive letter; Windows paths are case-insensitive (c:\users\alice).
   ["home directory path", /\b[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][\w.-]+/gi],
   ["server path", /\/(?:srv|mnt|media|var\/www)\/[\w.-]+/g],
