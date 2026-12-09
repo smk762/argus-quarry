@@ -52,7 +52,8 @@ def test_non_jpeg_formats_land_under_their_real_suffix(config):
 
 
 def test_retried_row_lands_where_its_db_row_says(config):
-    """A failed row reused by a later record keeps its category/subject, so the file is findable."""
+    """A failed row reused by a later record keeps its category/subject, so the file is findable,
+    and the file's name carries the same subject as the folder it lands in."""
     url = "https://img/retry.jpg"
     with ProvenanceStore(config.db_path) as store:
         engine = IngestEngine(config, store, FakeNet(assets={}))  # first attempt fails: no asset
@@ -62,6 +63,7 @@ def test_retried_row_lands_where_its_db_row_says(config):
         assert out.status == "complete"
         row = store.get_photograph(out.photo_id)
         assert (config.images_dir / row.category / row.subject / row.filename).is_file()
+        assert row.subject == "First" and row.filename.startswith("first_"), row.filename
 
 
 def test_short_hash_filename_collision_does_not_overwrite(config, monkeypatch):

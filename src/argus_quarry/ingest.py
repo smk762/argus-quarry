@@ -90,7 +90,8 @@ def _unsafe_path_part(record: SourceRecord, existing: Photograph | None) -> str 
     DB row can't find it, so such a record is refused rather than rewritten: renaming it here would
     break the ``category``/``subject`` columns readers rebuild the path from.
     """
-    # The record's own subject names the pool file even when a reused row names the folder, so both are checked.
+    # A reused row names the folder and the pool file; the record's own values are checked too, since a new row
+    # takes them.
     checks = [("category", record.category), ("subject", record.subject), ("source", record.source)]
     if existing is not None:
         checks += [("category", existing.category), ("subject", existing.subject)]
@@ -309,11 +310,13 @@ class IngestEngine:
             raise BudgetReached(f"landing {file_size} bytes would exceed cap {self.config.max_total_bytes}")
 
         # 5. Land in the raw pool + record (sorted into <category>/<subject>/). A reused
-        # row keeps its own category/subject, so the file lands where the DB says it is.
-        folder = self.config.images_dir / (existing or record).category / (existing or record).subject
-        filename = self._pool_filename(record, sha256, landed.suffix)
+        # row keeps its own category/subject, so the file lands where the DB says it is, and
+        # its name carries the same subject as its folder.
+        owner = existing or record
+        folder = self.config.images_dir / owner.category / owner.subject
+        filename = self._pool_filename(record, owner.subject, sha256, landed.suffix)
         if (folder / filename).exists():  # different bytes (sha256 is unique) sharing a short-hash name
-            filename = self._pool_filename(record, sha256, landed.suffix, full_hash=True)
+            filename = self._pool_filename(record, owner.subject, sha256, landed.suffix, full_hash=True)
         dest = folder / filename
         dest.parent.mkdir(parents=True, exist_ok=True)
         landed.replace(dest)
@@ -434,9 +437,11 @@ class IngestEngine:
             src = src.replace(src.with_suffix(suffix))
         return _Landed(src, width, height, **meta)
 
-    def _pool_filename(self, record: SourceRecord, sha256: str, ext: str, *, full_hash: bool = False) -> str:
+    def _pool_filename(
+        self, record: SourceRecord, subject: str, sha256: str, ext: str, *, full_hash: bool = False
+    ) -> str:
         year = str(record.year) if record.year else "ny"
-        base = record.subject.lower()
+        base = subject.lower()
         return f"{base}_{year}_{record.source}_{sha256 if full_hash else sha256[:8]}{ext}"
 
 
