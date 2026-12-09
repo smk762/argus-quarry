@@ -16,6 +16,19 @@ from argus_quarry.config import QuarryConfig
 from argus_quarry.models import SourceRecord
 
 
+@pytest.fixture(autouse=True)
+def _no_suite_file(monkeypatch):
+    """A developer's Argus suite file (``~/.config/argus/suite.env``) and service token never reach a test.
+
+    Cortex reads ``ARGUS_QUARRY_API_TOKEN`` through its settings, which read that file; the tests that need a
+    token or a suite file set their own.
+    """
+    from argus_cortex import settings
+
+    monkeypatch.setenv(settings.ENV_FILE_VAR, "off")
+    monkeypatch.delenv("ARGUS_QUARRY_API_TOKEN", raising=False)
+
+
 def make_image_bytes(size: int = 256, seed: int = 0, fmt: str = "JPEG") -> bytes:
     """Deterministic high-frequency noise image encoded to bytes."""
     rng = np.random.default_rng(seed)

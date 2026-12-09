@@ -117,3 +117,42 @@ def test_museum_rate_flag_overrides_a_configured_rate(tmp_path, monkeypatch):
     assert kept.exit_code == 2 and cfg.rates[mu.MET_RATE_SOURCE].rate_per_sec == 8
     overridden = runner.invoke(app, ["archives", "museum", "pd12m", "--rate", "0.5"])
     assert overridden.exit_code == 2 and cfg.rates[mu.MET_RATE_SOURCE].rate_per_sec == 0.5
+
+
+def _serve(monkeypatch, *args: str):
+    """Run ``serve`` with uvicorn stubbed out: the host it binds and what ``create_app`` was told."""
+    import sys
+    import types
+
+    import argus_quarry.server as server
+
+    seen: dict = {}
+    uvicorn = types.ModuleType("uvicorn")  # not a dev dependency: serve only needs its run()
+    monkeypatch.setitem(sys.modules, "uvicorn", uvicorn)
+    real = server.create_app
+
+    def create_app(**kw):
+        seen["create_app"] = kw
+        return real(**kw)
+
+    monkeypatch.setattr(server, "create_app", create_app)
+    uvicorn.run = lambda _app, host, port: seen.update(host=host, port=port)
+    result = runner.invoke(app, ["serve", *args])
+    return result, seen
+
+
+def test_serve_binds_loopback_by_default_and_writes_open_only_there(monkeypatch, tmp_path):
+    """cortex ADR-0012: loopback unless told otherwise, and no token needed only where nothing else can reach."""
+    monkeypatch.setenv("QUARRY_HOME", str(tmp_path / "q"))
+    result, seen = _serve(monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert seen["host"] == "127.0.0.1" and seen["create_app"]["open_without_token"] is True
+    assert "ARGUS_QUARRY_API_TOKEN" not in result.output
+
+    result, seen = _serve(monkeypatch, "--host", "0.0.0.0")
+    assert seen["host"] == "0.0.0.0" and seen["create_app"]["open_without_token"] is False
+    assert "ARGUS_QUARRY_API_TOKEN is not set and --host 0.0.0.0 is not loopback" in result.output
+
+    monkeypatch.setenv("ARGUS_QUARRY_API_TOKEN", "t" * 40)
+    result, _ = _serve(monkeypatch, "--host", "0.0.0.0")
+    assert "is not set" not in result.output

@@ -17,10 +17,6 @@ from pydantic import BaseModel, Field, SecretStr
 DEFAULT_USER_AGENT = "argus-quarry/0.1 (https://github.com/smk762/argus-quarry)"
 
 
-#: The shortest ``QUARRY_FETCH_TOKEN`` that arms fetch: ``secrets.token_urlsafe(32)`` gives 43 characters.
-MIN_FETCH_TOKEN_CHARS = 32
-
-
 class SourceRate(BaseModel):
     """Per-source token-bucket rate limit (requests per second + burst)."""
 
@@ -67,10 +63,6 @@ class QuarryConfig(BaseModel):
     # pool. Off by default, the demo-safe posture forge/proof/atlas share; when
     # off the server only hands back the slice JSON + CLI command.
     allow_fetch: bool = False
-    # The bearer token POST /archives/{name}/fetch requires (``QUARRY_FETCH_TOKEN``). Fetch is armed only when
-    # ``allow_fetch`` is set *and* this holds at least :data:`MIN_FETCH_TOKEN_CHARS` characters: an armed route
-    # with no secret is never served. A SecretStr, so it never shows in a repr, a log line or an error.
-    fetch_token: SecretStr | None = None
 
     # Optional Flickr API key (``QUARRY_FLICKR_API_KEY``). With it, Flickr upload dates come from
     # ``flickr.photos.getInfo``; without it, from the public photo pages. A SecretStr, so it never
@@ -148,10 +140,6 @@ class QuarryConfig(BaseModel):
 
         if os.environ.get("QUARRY_ALLOW_FETCH", "").strip().lower() in {"1", "true", "yes", "on"}:
             data["allow_fetch"] = True
-
-        token = os.environ.get("QUARRY_FETCH_TOKEN", "").strip()
-        if token:
-            data["fetch_token"] = SecretStr(token)
 
         key = os.environ.get("QUARRY_FLICKR_API_KEY", "").strip()
         if key:

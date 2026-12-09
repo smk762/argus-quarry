@@ -53,4 +53,6 @@ EXPOSE 8102
 # subcommands still work by overriding the command (e.g. the compose `gallery`
 # profile passes concrete source/limit flags).
 ENTRYPOINT ["argus-quarry"]
-CMD ["serve", "--port", "8102", "--cors"]
+# 0.0.0.0 inside the container: the published port decides exposure (cortex ADR-0012), and writes need
+# ARGUS_QUARRY_API_TOKEN, since a container is never loopback-only to its neighbours.
+CMD ["serve", "--host", "0.0.0.0", "--port", "8102", "--cors"]

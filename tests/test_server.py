@@ -124,7 +124,11 @@ def test_health_is_the_suite_service_health(client):
     assert health.read_only is True  # no fetch route armed
     assert health.checks == {} and health.wire == {}
     assert health.peer is None and health.build is None
-    assert health.model_extra == {"quarry_home": body["quarry_home"], "fetch_allowed": False}
+    assert health.model_extra == {
+        "quarry_home": body["quarry_home"],
+        "fetch_allowed": False,
+        "api_token_required": True,
+    }
     # The cheap form one service uses to probe another answers the same.
     shallow = client.get("/health", params={"checks": "0"})
     assert shallow.status_code == 200 and shallow.json()["status"] == "ok"
@@ -132,8 +136,9 @@ def test_health_is_the_suite_service_health(client):
 
 def test_health_reports_an_armed_fetch_and_the_peer_label(config, seeded, monkeypatch):
     monkeypatch.setenv("ARGUS_PEER", "quarry")  # what a compose file sets beside the argus.peer label
-    body = TestClient(create_app(home=config.home, allow_fetch=True, fetch_token="t" * 40)).get("/health").json()
+    body = TestClient(create_app(home=config.home, allow_fetch=True)).get("/health").json()
     assert body["fetch_allowed"] is True and body["read_only"] is False
+    assert body["api_token_required"] is True  # no token, not told it binds loopback: writes are closed
     assert body["peer"] == "quarry"
 
 

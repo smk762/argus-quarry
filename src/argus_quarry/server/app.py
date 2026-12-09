@@ -4,9 +4,13 @@ The tiny FastAPI server DESIGN.md section 9 deferred — provenance queries, plu
 search over the local public-domain metadata archives. It powers the
 argus-studio ``/gallery`` view. Everything is read-only except one opt-in route,
 ``POST /archives/{name}/fetch``, which lands a slice through the normal ingest
-pipeline and is refused (403) unless ``QUARRY_ALLOW_FETCH=1`` *and* a ``QUARRY_FETCH_TOKEN`` of at least 32
-characters are set — the demo-safe posture forge, proof and atlas share. Armed, it answers 401 to any request
-without ``Authorization: Bearer <QUARRY_FETCH_TOKEN>``. A refused fetch still gets the slice JSON
+pipeline and is refused (403) unless ``QUARRY_ALLOW_FETCH=1`` — the demo-safe posture forge, proof and atlas share.
+
+Every route that is not a read (that route, and any added later) needs ``Authorization: Bearer
+$ARGUS_QUARRY_API_TOKEN``, checked app-wide by cortex's ``server.api_token`` (cortex ADR-0012) before the route
+runs: a missing or wrong token is 401. With no token set it is 503 naming the variable, unless the server binds
+loopback only (``create_app(open_without_token=True)``, which ``serve`` passes for a loopback ``--host``). ``/health``
+reports which holds as ``api_token_required``. A refused fetch still gets the slice JSON
 and the CLI command from ``GET /archives/{name}/slice``. It writes only through
 ``IngestEngine``, one fetch at a time (409 otherwise). ``tests/test_server.py``'s
 ``OPT_IN_WRITE_ROUTES`` is the allow-list, so a new write route is added there on purpose.
@@ -32,8 +36,8 @@ Routes:
     GET  /archives/{name}/thumb?id=&size= -> image/webp (PD12M) or a redirect to Flickr's own small size
     GET  /archives/{name}/slice?<search filters>&category=&subject=&limit=
                                           -> {slice, matches, command, fetch_allowed}
-    POST /archives/{name}/fetch  (SliceSpec body, Authorization: Bearer) -> NDJSON progress;
-                                          403 unless armed (QUARRY_ALLOW_FETCH=1 + QUARRY_FETCH_TOKEN), 401 without it
+    POST /archives/{name}/fetch  (SliceSpec body, Authorization: Bearer $ARGUS_QUARRY_API_TOKEN) -> NDJSON progress;
+                                          401 without the token, 403 unless QUARRY_ALLOW_FETCH=1
 
 The store lives under ``QUARRY_HOME`` (env var, or ``create_app(home=...)``).
 A short-lived connection is opened per request, so a concurrently running
@@ -43,7 +47,6 @@ A short-lived connection is opened per request, so a concurrently running
 from __future__ import annotations
 
 import asyncio
-import hmac
 import io
 import ipaddress
 import json
@@ -57,13 +60,16 @@ from pathlib import Path
 from typing import Any, Literal
 
 try:
-    from fastapi import Depends, FastAPI, Header, HTTPException, Query
+    from fastapi import Depends, FastAPI, HTTPException, Query
     from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 except ImportError as exc:  # pragma: no cover
     raise ImportError("Server requires: pip install argus-quarry[server]") from exc
 
 import structlog
+from argus_cortex.peers import peer_token_env
+from argus_cortex.server import api_token, api_token_required
 from argus_cortex.service import install_health
+from argus_cortex.settings import Setting
 from PIL import Image, UnidentifiedImageError
 from pydantic import ValidationError
 
@@ -80,7 +86,7 @@ from argus_quarry.archives import (
     slice_command,
     split_collections,
 )
-from argus_quarry.config import MIN_FETCH_TOKEN_CHARS, QuarryConfig
+from argus_quarry.config import QuarryConfig
 from argus_quarry.export import _safe_part, likeness_mark
 from argus_quarry.models import DEFAULT_CATEGORY, Photograph
 from argus_quarry.store import ProvenanceStore, ProvenanceUnavailable, has_wal_content
@@ -141,6 +147,13 @@ def _split_csv(value: str | None) -> list[str] | None:
 _UNAVAILABLE = "provenance database unavailable"
 _SERVICE = "argus-quarry"
 CORS_ORIGINS_ENV = "QUARRY_CORS_ORIGINS"  # comma-separated; what compose sets
+# Every route that is not a read takes Authorization: Bearer $ARGUS_QUARRY_API_TOKEN, cortex's server.api_token
+# (cortex ADR-0012). Read through cortex's settings, so one suite-file line configures quarry and its callers.
+API_TOKEN = Setting(
+    peer_token_env("quarry"),  # ARGUS_QUARRY_API_TOKEN
+    "Bearer token every route that is not a read needs (POST /archives/{name}/fetch).",
+    secret=True,
+)
 
 
 def _make_opener(db_path: Path):
@@ -184,7 +197,7 @@ def create_app(
     home: str | Path | None = None,
     *,
     allow_fetch: bool | None = None,
-    fetch_token: str | None = None,
+    open_without_token: bool = False,
     net_factory=None,  # noqa: ANN001 - Callable[[QuarryConfig], NetClient]; tests inject an offline one
     thumb_fetcher=None,  # noqa: ANN001 - Callable[[str], bytes]; None = httpx GET with the polite UA
 ) -> FastAPI:
@@ -192,22 +205,14 @@ def create_app(
 
     ``home`` overrides the pool root; by default it is resolved from the
     ``QUARRY_HOME`` env var (falling back to ``./quarry``), exactly like the CLI.
+
+    Every route that is not a read needs ``Authorization: Bearer $ARGUS_QUARRY_API_TOKEN`` (:data:`API_TOKEN`).
+    With it unset such a route answers 503, unless *open_without_token*: ``argus-quarry serve`` sets it only when
+    it binds a loopback address. With the token set it is required on loopback too.
     """
     config = QuarryConfig.from_env(home=Path(home)) if home else QuarryConfig.from_env()
     if allow_fetch is not None:
         config.allow_fetch = allow_fetch
-    # The write route has a secret or it is not armed: QUARRY_ALLOW_FETCH=1 alone serves nothing, so a host
-    # that forgot the token fails closed (fetch_allowed: false) instead of open to anyone who can reach it.
-    if fetch_token is None and config.fetch_token is not None:
-        fetch_token = config.fetch_token.get_secret_value()
-    fetch_secret = (fetch_token or "").encode()
-    if config.allow_fetch and len(fetch_secret) < MIN_FETCH_TOKEN_CHARS:
-        logger.warning(
-            "fetch_not_armed",
-            reason=f"QUARRY_ALLOW_FETCH is set but QUARRY_FETCH_TOKEN is unset or under {MIN_FETCH_TOKEN_CHARS} "
-            "characters; the fetch route stays off",
-        )
-        config.allow_fetch = False
     if cors_origins is None:
         cors_origins = (os.environ.get(CORS_ORIGINS_ENV) or "").split(",")
     cors_origins = [o.strip().rstrip("/") for o in cors_origins if o.strip().rstrip("/")]
@@ -221,6 +226,8 @@ def create_app(
         description="Provenance queries over the raw public-domain/CC0 image pool (read-only, except the "
         "opt-in archive slice fetch).",
         version=__version__,
+        # On every route, present and future: only reads pass without the token.
+        dependencies=[Depends(api_token(API_TOKEN, open_without_token=open_without_token))],
     )
 
     if cors or cors_origins:
@@ -250,7 +257,12 @@ def create_app(
 
     def _health_fields() -> dict[str, Any]:
         """Quarry's own ``/health`` fields, beside cortex's ``ServiceHealth`` ones. Reads state only."""
-        return {"quarry_home": quarry_home, "fetch_allowed": config.allow_fetch}
+        return {
+            "quarry_home": quarry_home,
+            "fetch_allowed": config.allow_fetch,
+            # Whether a write needs the token now, so a UI asks for it before a refused request (cortex ADR-0012).
+            "api_token_required": api_token_required(API_TOKEN, open_without_token),
+        }
 
     # Liveness: the process is up and answering HTTP. Independent of the pool.
     #
@@ -263,7 +275,7 @@ def create_app(
     # forever and blocked the release smoke test (issue #10).
     #
     # The body is the suite's ``ServiceHealth`` (argus-cortex 0.16) with quarry's own
-    # ``quarry_home`` and ``fetch_allowed`` kept beside it.
+    # ``quarry_home``, ``fetch_allowed`` and ``api_token_required`` kept beside it.
     install_health(
         app,
         service=_SERVICE,
@@ -404,15 +416,13 @@ def create_app(
             raise HTTPException(status_code=500, detail=f"cannot render thumb for photo {id}") from exc
         return Response(content=data, media_type="image/webp")
 
-    _register_archive_routes(
-        app, config, fetch_secret=fetch_secret, net_factory=net_factory, thumb_fetcher=thumb_fetcher
-    )
+    _register_archive_routes(app, config, net_factory=net_factory, thumb_fetcher=thumb_fetcher)
     return app
 
 
 # ── archives ────────────────────────────────────────────────────────────
 _FETCH_REFUSAL = (
-    "fetching archive slices is disabled on this host (set QUARRY_ALLOW_FETCH=1 and a QUARRY_FETCH_TOKEN); "
+    "fetching archive slices is disabled on this host (set QUARRY_ALLOW_FETCH=1); "
     "save the slice from GET /archives/{name}/slice and run the CLI command instead"
 )
 
@@ -588,7 +598,7 @@ def _fetch_original(config: QuarryConfig, url: str, *, transport=None) -> bytes:
 
 
 def _register_archive_routes(  # noqa: ANN001 - net_factory / thumb_fetcher are callables (see create_app)
-    app: FastAPI, config: QuarryConfig, *, fetch_secret: bytes = b"", net_factory=None, thumb_fetcher=None
+    app: FastAPI, config: QuarryConfig, *, net_factory=None, thumb_fetcher=None
 ) -> None:
     """Search/slice routes over the local metadata archives. duckdb (the ``[archives]``
     extra) is imported lazily, so without it these routes answer 503 rather than vanish."""
@@ -701,12 +711,11 @@ def _register_archive_routes(  # noqa: ANN001 - net_factory / thumb_fetcher are 
         }
 
     @app.post("/archives/{name}/fetch")
-    async def archive_fetch(
-        name: str,
-        spec: SliceSpec,
-        authorization: str | None = Header(None, description="Bearer <QUARRY_FETCH_TOKEN>"),
-    ) -> Response:
-        """Land a slice in the raw pool, streaming one NDJSON frame per record. Needs ``Authorization: Bearer``."""
+    async def archive_fetch(name: str, spec: SliceSpec) -> Response:
+        """Land a slice in the raw pool, streaming one NDJSON frame per record.
+
+        The app-wide :data:`API_TOKEN` check has already passed by the time this runs.
+        """
         archive = _archive(name)
         if spec.archive != name:
             raise HTTPException(status_code=400, detail=f"slice is for {spec.archive!r}, not {name!r}")
@@ -718,13 +727,6 @@ def _register_archive_routes(  # noqa: ANN001 - net_factory / thumb_fetcher are 
                     "slice": spec.model_dump(mode="json"),
                     "command": slice_command(),
                 },
-            )
-        scheme, _, presented = (authorization or "").partition(" ")
-        if scheme.lower() != "bearer" or not hmac.compare_digest(presented.strip().encode(), fetch_secret):
-            raise HTTPException(
-                status_code=401,
-                detail="fetching needs this server's fetch token: send Authorization: Bearer <QUARRY_FETCH_TOKEN>",
-                headers={"WWW-Authenticate": 'Bearer realm="argus-quarry fetch"'},
             )
         if not fetch_lock.acquire(blocking=False):
             raise HTTPException(status_code=409, detail="another archive fetch is already running")
