@@ -2,20 +2,21 @@
 // must not.
 //
 //   - every page carries the hash-based CSP <meta>, and _headers is there for the host
-//   - no page or stylesheet loads anything from another origin (no <img>, <script>, <link>, url() or @import to
+//   - no page, SVG/XML document or stylesheet loads anything from another origin (no <img>, <script>, <link>, url() or @import to
 //     Commons or anywhere else)
 //   - the tape is in the export, with no identity record
 //   - an image file exists only for a record that landed with a PD or CC0 licence, every such record has its file,
 //     and there is no other file under tape/ (so nothing of a quarantined or excluded candidate can be fetched)
 //   - every record has its own page
 //   - every page but the not-found ones names its own absolute URL as its one canonical
-//   - no home or server path, private address or email address in any published file that isn't a binary format
+//   - no home or server path, private address or email address in any published file (in an image, in its metadata)
 //     (pages, the tape, stylesheets, scripts, data payloads, _headers, and any other text, whatever its extension)
 //   - the whole export stays small (Cloudflare Pages caps a file at 25 MiB; this site aims under 30 MB in all)
 //
 //   node scripts/check-static.mjs [outDir]   (run by `npm run build`)
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { inflateSync } from "node:zlib";
 
 import { denylistFromEnv, denylistHits, opsecHits } from "./opsec.mjs";
 
@@ -105,42 +106,113 @@ const SCRIPT_LOADS = [
   new RegExp(String.raw`\.setAttribute\s*\(\s*["'\x60](?:src|srcset|href|data|poster|background)["'\x60]\s*,\s*${STR}`, "g"),
 ];
 const DOCUMENT_WRITE = new RegExp(String.raw`\bdocument\.write(?:ln)?\s*\(\s*${STR}`, "g");
-// Binary formats whose bytes the path/address patterns are not run over, each with the signature its bytes must start
-// with: a file is exempt only if it is what its extension says, so text (NUL bytes or not) saved under a .png or .webp
-// name is scanned. Everything else in the export is scanned whatever its extension (or none): an allow-list of text
-// formats would pass a .md, .csv or .yml silently. Formats with no reliable signature (.br, .eot) and PDFs (plain-text
-// metadata) are always scanned, and the private denylist is checked in every file, exempt or not.
-const at = (offset, ...bytes) => (b) => bytes.every((v, i) => b[offset + i] === v);
-const ascii = (offset, text) => at(offset, ...Buffer.from(text, "latin1"));
-const ftyp = ascii(4, "ftyp");
-const SIGNATURES = {
-  png: [at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)],
-  jpg: [at(0, 0xff, 0xd8, 0xff)],
-  jpeg: [at(0, 0xff, 0xd8, 0xff)],
-  gif: [ascii(0, "GIF87a"), ascii(0, "GIF89a")],
-  webp: [(b) => ascii(0, "RIFF")(b) && ascii(8, "WEBP")(b)],
-  avif: [ftyp],
-  ico: [at(0, 0, 0, 1, 0)],
-  bmp: [ascii(0, "BM")],
-  tif: [at(0, 0x49, 0x49, 0x2a, 0), at(0, 0x4d, 0x4d, 0, 0x2a)],
-  tiff: [at(0, 0x49, 0x49, 0x2a, 0), at(0, 0x4d, 0x4d, 0, 0x2a)],
-  woff: [ascii(0, "wOFF")],
-  woff2: [ascii(0, "wOF2")],
-  ttf: [at(0, 0, 1, 0, 0), ascii(0, "true")],
-  otf: [ascii(0, "OTTO")],
-  mp3: [ascii(0, "ID3"), (b) => b[0] === 0xff && (b[1] & 0xe0) === 0xe0],
-  mp4: [ftyp],
-  webm: [at(0, 0x1a, 0x45, 0xdf, 0xa3)],
-  ogg: [ascii(0, "OggS")],
-  wav: [(b) => ascii(0, "RIFF")(b) && ascii(8, "WAVE")(b)],
-  wasm: [at(0, 0, 0x61, 0x73, 0x6d)],
-  zip: [at(0, 0x50, 0x4b, 0x03, 0x04), at(0, 0x50, 0x4b, 0x05, 0x06)],
-  gz: [at(0, 0x1f, 0x8b)],
-  zst: [at(0, 0x28, 0xb5, 0x2f, 0xfd)],
+// Image formats are not pattern-scanned as text (their compressed pixels would match `~/x` by chance), but they are
+// parsed, end to end, and every chunk that can carry text (EXIF, XMP, PNG text, ICC profiles, JPEG comments) is
+// scanned with the full patterns. A file that doesn't parse as its extension's format from its first byte to its
+// last (text behind a valid header, bytes after the end marker, a chunk overrunning the file) is scanned as text,
+// whole. So is every format without a parser here. The private denylist reads every file's raw bytes regardless.
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+// PNG chunks that hold only image data; any other chunk (text, EXIF, ICC, an unknown ancillary one) is scanned.
+const PNG_PIXELS = new Set(["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "acTL", "fcTL", "fdAT"]);
+const WEBP_PIXELS = new Set(["VP8 ", "VP8L", "VP8X", "ALPH", "ANIM", "ANMF"]);
+const inflated = (data) => {
+  try {
+    return inflateSync(data);
+  } catch {
+    return data; // not deflate after all: scan the bytes as they are
+  }
 };
-/** Whether `bytes` are the binary format `file`'s extension names (by its signature), so the pattern scan may skip it. */
-const verifiedBinary = (file, bytes) =>
-  (SIGNATURES[/\.([^./\\]+)$/.exec(file)?.[1].toLowerCase()] ?? []).some((matches) => matches(bytes));
+/** A PNG's text-bearing chunks (decompressed where compressed), or null unless it is a PNG ending at IEND. */
+function pngMetadata(b) {
+  if (b.length < 8 || !b.subarray(0, 8).equals(PNG_SIGNATURE)) return null;
+  const meta = [];
+  for (let pos = 8; pos + 12 <= b.length; ) {
+    const len = b.readUInt32BE(pos);
+    const type = b.toString("latin1", pos + 4, pos + 8);
+    const end = pos + 12 + len;
+    if (end > b.length) return null;
+    const data = b.subarray(pos + 8, pos + 8 + len);
+    if (type === "IEND") return end === b.length ? meta : null;
+    if (type === "zTXt" || type === "iCCP") {
+      const nul = data.indexOf(0);
+      meta.push(data.subarray(0, Math.max(nul, 0)), inflated(data.subarray(nul + 2)));
+    } else if (type === "iTXt" && data[data.indexOf(0) + 1] === 1) {
+      const nul = data.indexOf(0);
+      const textAt = data.indexOf(0, data.indexOf(0, nul + 3) + 1) + 1; // past keyword, flags, language, keyword
+      meta.push(data.subarray(0, textAt), inflated(data.subarray(textAt)));
+    } else if (!PNG_PIXELS.has(type)) meta.push(data);
+    pos = end;
+  }
+  return null; // no IEND
+}
+/** A WebP's non-pixel chunks (EXIF, XMP, ICCP, unknown), or null unless its RIFF chunks tile the file exactly. */
+function webpMetadata(b) {
+  if (b.length < 12 || b.toString("latin1", 0, 4) !== "RIFF" || b.toString("latin1", 8, 12) !== "WEBP") return null;
+  if (b.readUInt32LE(4) + 8 !== b.length) return null;
+  const meta = [];
+  let pos = 12;
+  while (pos + 8 <= b.length) {
+    const type = b.toString("latin1", pos, pos + 4);
+    const len = b.readUInt32LE(pos + 4);
+    const end = pos + 8 + len + (len % 2);
+    if (end > b.length) return null;
+    if (!WEBP_PIXELS.has(type)) meta.push(b.subarray(pos + 8, pos + 8 + len));
+    pos = end;
+  }
+  return pos === b.length ? meta : null;
+}
+/** A JPEG's APPn and COM segments, or null unless its segments run from SOI to an EOI that ends the file. */
+function jpegMetadata(b) {
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
+  const meta = [];
+  let pos = 2;
+  while (pos + 2 <= b.length) {
+    if (b[pos] !== 0xff) return null;
+    const marker = b[pos + 1];
+    if (marker === 0xff) {
+      pos++; // fill byte
+      continue;
+    }
+    if (marker === 0xd9) return pos + 2 === b.length ? meta : null; // EOI
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      pos += 2;
+      continue;
+    }
+    if (pos + 4 > b.length) return null;
+    const end = pos + 2 + b.readUInt16BE(pos + 2);
+    if (end > b.length) return null;
+    if ((marker >= 0xe0 && marker <= 0xef) || marker === 0xfe) meta.push(b.subarray(pos + 4, end));
+    pos = end;
+    if (marker === 0xda) {
+      // Entropy-coded data runs to the next marker that isn't a stuffed 0xFF00 or a restart marker.
+      while (pos + 1 < b.length && !(b[pos] === 0xff && b[pos + 1] !== 0 && (b[pos + 1] < 0xd0 || b[pos + 1] > 0xd7))) pos++;
+    }
+  }
+  return null; // no EOI
+}
+/** An ICO's PNG entries' metadata (BMP entries hold none), or null unless its entries tile the file exactly. */
+function icoMetadata(b) {
+  if (b.length < 6 || b.readUInt16LE(0) !== 0 || b.readUInt16LE(2) !== 1) return null;
+  const count = b.readUInt16LE(4);
+  let next = 6 + 16 * count;
+  if (count === 0 || next > b.length) return null;
+  const entries = Array.from({ length: count }, (_, i) => [b.readUInt32LE(6 + 16 * i + 12), b.readUInt32LE(6 + 16 * i + 8)]);
+  const meta = [];
+  for (const [offset, size] of entries.sort((x, y) => x[0] - y[0])) {
+    if (offset !== next || offset + size > b.length) return null;
+    const image = b.subarray(offset, offset + size);
+    if (image.subarray(0, 8).equals(PNG_SIGNATURE)) {
+      const inner = pngMetadata(image);
+      if (inner === null) return null;
+      meta.push(...inner);
+    }
+    next = offset + size;
+  }
+  return next === b.length ? meta : null;
+}
+const IMAGE_PARSERS = { png: pngMetadata, webp: webpMetadata, jpg: jpegMetadata, jpeg: jpegMetadata, ico: icoMetadata };
+/** The text-bearing parts of an image file that parses as its extension's format, or null to scan it whole. */
+const imageMetadata = (file, bytes) => IMAGE_PARSERS[/\.([^./\\]+)$/.exec(file)?.[1].toLowerCase()]?.(bytes) ?? null;
 const HTML_FILE = /\.html?$/i;
 // Attributes that make the browser fetch something. `href` counts everywhere but a plain link out (<a>, <area>).
 // `action` / `formaction` load nothing but send what a visitor types there, which is as much an outbound publication.
@@ -264,8 +336,19 @@ for (const file of files.filter((f) => HTML_FILE.test(f))) {
   const own = `/${page.replace(/(?:^|\/)index\.html$/, "/").replace(/^\/+/, "")}`;
   const canonicals = canonicalsOf(html);
   if (canonicals.length !== 1) problems.push(`${file} has ${canonicals.length} canonical links, not one`);
-  else if (!/^https:\/\/[^/]+\//.test(canonicals[0]) || new URL(canonicals[0]).pathname !== own) {
+  else if (
+    !/^https:\/\/[^/]+\//.test(canonicals[0]) ||
+    new URL(canonicals[0]).pathname !== own ||
+    new URL(canonicals[0]).origin !== siteOrigin // every page names a URL on the home page's origin
+  ) {
     problems.push(`${file} names ${canonicals[0].slice(0, 120)} as its canonical, not its own absolute URL (${own})`);
+  }
+}
+// SVG and other XML documents a browser renders load like a page does (<image href>, <use>, <script>, <style>).
+const XML_DOCUMENT = /\.(?:svg|xml|xhtml|xht|xsl)$/i;
+for (const file of files.filter((f) => XML_DOCUMENT.test(f) && !lstatSync(f).isSymbolicLink())) {
+  for (const load of foreignLoads(readFileSync(file, "utf8"), siteOrigin)) {
+    problems.push(`${file} loads from another origin: ${load.slice(0, 120)}`);
   }
 }
 for (const file of files.filter((f) => f.toLowerCase().endsWith(".css") && !lstatSync(f).isSymbolicLink())) {
@@ -278,8 +361,14 @@ for (const file of files.filter((f) => f.toLowerCase().endsWith(".css") && !lsta
 for (const file of files.filter((f) => !lstatSync(f).isSymbolicLink())) {
   const bytes = readFileSync(file);
   const text = bytes.toString("utf8");
-  const hits = verifiedBinary(file, bytes) ? denylistHits(text, denylist) : opsecHits(text, denylist);
-  for (const hit of hits) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
+  const metadata = imageMetadata(file, bytes);
+  if (metadata === null) {
+    for (const hit of opsecHits(text, denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
+  } else {
+    for (const hit of denylistHits(text, denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
+    const tags = metadata.map((part) => part.toString("utf8")).join("\n");
+    for (const hit of opsecHits(tags, [])) problems.push(`${file} (metadata): ${hit.kind} (${hit.match})`);
+  }
 }
 if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");
 
