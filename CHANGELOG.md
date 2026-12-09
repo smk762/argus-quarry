@@ -6,6 +6,7 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Added
 
+- `argus-quarry verify --recheck-mirror` asks each mirror-landed photo's primary again (one `HEAD`). A `403` means its owner has made it private or restricted it: 0.4.0 and 0.5.0 landed such photos from the mirror. It reports them and, with `--repair`, marks them `failed` so export and `/photos` stop serving them; their files stay in the pool, and a rerun lands one again if its owner makes it public.
 - The hosted demo carries Open Graph and Twitter card tags on every page (its own title and URL, a shared 1200x630 `og.png`), so a link to it shows a preview card.
 - The hosted demo deploys itself: `.github/workflows/pages.yml` publishes every `dev` commit that passes CI and checks the live site serves that build.
 - **EXIF capture date for landed files** (#54). Ingest reads EXIF `DateTimeOriginal` (plus `OffsetTimeOriginal` when present) from the downloaded bytes before any downscale or re-encode. It records the value as `captured_at` (ISO 8601) with `captured_at_source: "exif"` in the provenance DB, the `/photos` API and the export sidecar. Blank, zeroed, pre-1826 or future dates are left `NULL`, and IFD0 `DateTime` (last modified) is never used. On a scan, EXIF dates the scan, not the shot. Existing pools gain the two nullable columns on their next read-write open. A pool served read-only before then reads them as `NULL`.
@@ -34,6 +35,13 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- A retried row stores the licence and credit line this run's licence gate vetted, not the ones it was first inserted with; one the gate now refuses is quarantined with the raw string it was refused for.
+- The semantic index records which item sat at 64 sample rows when it was built, and search refuses (rebuild with `--embeddings-only`) when the metadata index no longer puts those items there: a renamed or swapped shard keeps the row count but would map hits to other items.
+- The Megalith mirror's `consolidate` no longer replaces a working index with an empty one when its offsets were scanned at another revision: it refuses, and the current index keeps serving until a build rescans. A PAX key or value that isn't UTF-8 fails the shard instead of being rewritten with U+FFFD.
+- `export` never publishes a row whose stored licence isn't an accepted one. The likeness mark fails closed: every category but `wardrobe`, `setting` and `concept` (compared case- and space-insensitively) carries `likeness_consent: false`, in the sidecar and `/photos`.
+- A record URL holding a control character or whitespace is refused: `urlsplit` drops those before it parses, so the string it vetted would not be the one fetched.
+- Demo check (`check-static.mjs`): images are parsed end to end (PNG, WebP, JPEG, ICO) and every metadata chunk (EXIF, XMP, PNG text, ICC, JPEG comments) is scanned for paths, addresses and emails; an image that doesn't parse to its last byte, and any other binary format, is scanned whole. SVG and XML documents are checked for loads from another origin, and every page's canonical must be on the home page's origin.
+- CI: the `build` job fetches the full history, so `hatch-vcs` versions the `dist` artifact correctly, and a newer push cancels an older run only on a PR, never on `dev` or `main`. Release: only the two PyPI publish jobs hold `id-token: write`.
 - A mirror that fails in transit (a timeout, a reset, a 5xx) no longer fails the photo: the next mirror, or the primary, is tried. A transient failure at the primary still lands nothing from a mirror, since its answer could have been the owner's 403.
 - `captured_at_source` and `capture_medium` are closed sets (`exif` / `exif-scan`, `scan` / `digital`): `mark_complete` refuses any other value and the `Photograph` model rejects one, so a typo is never stored where a consumer would misread it.
 - The `/photos` API carries the export sidecar's `likeness_consent: false` (and its note) on every person photo, so reading the API instead of the sidecar can't skip the mark. README: a person photo with no sidecar or no `likeness_consent: true` is refused.
