@@ -148,3 +148,46 @@ def test_a_record_refuses_a_url_whose_parsed_form_differs_from_its_text(url):
 
     with pytest.raises(ValueError, match="control characters or whitespace"):
         fetchable_url(url)
+
+
+def test_a_blank_search_falls_back_to_the_name():
+    for blank in ("", "   ", "\t\n"):
+        s = Subject(name="Albert Einstein", search=blank)
+        assert s.query == "Albert Einstein"
+        assert s.queries == ["Albert Einstein"]
+    assert Subject(name="Albert Einstein", search="  Einstein portrait ").query == "Einstein portrait"
+
+
+def _record(**years):
+    from argus_quarry.models import SourceRecord
+
+    return SourceRecord(
+        subject="Ada_Lovelace",
+        remote_url="https://upload.wikimedia.org/a.jpg",
+        source="commons",
+        source_url="https://commons.wikimedia.org/wiki/File:a.jpg",
+        licence="CC0",
+        **years,
+    )
+
+
+def test_a_death_before_the_birth_is_refused():
+    with pytest.raises(ValueError, match="death_year 1800 is before birth_year 1815"):
+        Subject(name="Ada Lovelace", category="identity", birth_year=1815, death_year=1800)
+    with pytest.raises(ValueError, match="before birth_year"):
+        _record(birth_year=1815, death_year=1800)
+    assert Subject(name="Ada Lovelace", category="identity", birth_year=1815, death_year=1852).death_year == 1852
+
+
+def test_a_year_after_this_one_is_refused_and_an_ancient_one_kept():
+    from datetime import UTC, datetime
+
+    future = datetime.now(UTC).year + 1
+    for field in ("birth_year", "death_year"):
+        with pytest.raises(ValueError, match=f"{field} {future} is after the current year"):
+            Subject(name="X", **{field: future})
+    with pytest.raises(ValueError, match=f"year {future} is after the current year"):
+        _record(year=future)
+    # Archives carry ancient and BCE (negative) dates: no lower bound.
+    assert _record(year=-450).year == -450
+    assert Subject(name="Pericles", birth_year=-495, death_year=-429).birth_year == -495

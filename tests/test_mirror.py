@@ -510,9 +510,23 @@ def test_offsets_with_no_revision_marker_are_rescanned(mirror_env):
 
 def _pax(key: str, value: str) -> bytes:
     body = f" {key}={value}\n"
-    n = len(body) + 1
-    n = len(body) + len(str(n))  # the length field counts its own digits
+    # The length field counts its own digits, so settle it: 98 bytes of body is 101 in all, not 100.
+    n = len(body)
+    while n != len(body) + len(str(n)):
+        n = len(body) + len(str(n))
     return f"{n}{body}".encode()
+
+
+@pytest.mark.parametrize("body_len", [7, 8, 9, 96, 97, 98, 99, 995, 996, 997, 998, 999])
+def test_pax_helper_writes_a_record_whose_length_counts_itself(body_len):
+    # Around 10 / 100 / 1000 the length gains a digit, which the length itself must count.
+    from argus_quarry.archives.mirror import _pax_records
+
+    value = "x" * (body_len - len(" k=\n"))
+    record = _pax("k", value)
+    length, _, _ = record.partition(b" ")
+    assert int(length) == len(record)
+    assert _pax_records(record) == {"k": value}
 
 
 def test_pax_records_parse_and_refuse_malformed_records():

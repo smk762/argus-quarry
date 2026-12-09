@@ -1,7 +1,8 @@
 // Post-build check for the hosted demo (`make pages`): the export is pure static files, and it publishes nothing it
 // must not.
 //
-//   - every page carries the hash-based CSP <meta>, and _headers is there for the host
+//   - every page carries, as one real <meta> in its <head>, the hash-based CSP that scripts/csp.mjs gives it (its
+//     directives, and a sha256 for exactly the inline scripts it ships), and _headers is there for the host
 //   - no page, SVG/XML document or stylesheet loads anything from another origin (no <img>, <script>, <link>, url() or @import to
 //     Commons or anywhere else)
 //   - the tape is in the export, with no identity record
@@ -18,6 +19,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node
 import { join, relative } from "node:path";
 import { inflateSync } from "node:zlib";
 
+import { inlineScriptHashes, policy } from "./csp.mjs";
 import { denylistFromEnv, denylistHits, opsecHits } from "./opsec.mjs";
 
 const out = process.argv[2] ?? "out";
@@ -322,13 +324,41 @@ function foreignLoads(html, siteOrigin) {
   return found;
 }
 
+/** A CSP's directives by lowercased name, each as its sorted sources (the first of a repeated directive wins, as in a browser). */
+function cspDirectives(text) {
+  const map = new Map();
+  for (const part of text.split(";")) {
+    const [name, ...sources] = part.trim().split(/\s+/);
+    if (name && !map.has(name.toLowerCase())) map.set(name.toLowerCase(), sources.sort().join(" "));
+  }
+  return map;
+}
+
+/**
+ * Why `html`'s CSP is not the one scripts/csp.mjs gives this page, or null when it is. The <meta> has to be a real tag
+ * in <head> (text in a comment or a script is not one), the only one, and its policy has every directive policy()
+ * sets, with nothing added, and a script-src hashing exactly the inline scripts the page ships.
+ */
+function cspProblem(html) {
+  const headEnd = html.search(/<\/head\s*>/i);
+  const head = (headEnd < 0 ? "" : html.slice(0, headEnd)).replace(/<!--[\s\S]*?-->/g, "").replace(SCRIPT, "");
+  const metas = [...tagsOf(head)].filter(([tag, attrs]) => tag === "meta" && (attrs.get("http-equiv") ?? "").toLowerCase() === "content-security-policy");
+  if (metas.length === 0) return "has no CSP <meta>";
+  if (metas.length > 1) return `has ${metas.length} CSP <meta>s, not one`;
+  const got = cspDirectives(metas[0][1].get("content") ?? "");
+  const want = cspDirectives(policy(inlineScriptHashes(html)));
+  const off = [...new Set([...want.keys(), ...got.keys()])].filter((d) => got.get(d) !== want.get(d));
+  return off.length ? `has a CSP that is not its hash-based policy (${off.join(", ")} differ)` : null;
+}
+
 // The site's own origin, from its home page's one canonical (checked below like every page's).
 const home = join(out, "index.html");
 const homeCanonicals = existsSync(home) ? canonicalsOf(readFileSync(home, "utf8")) : [];
 const siteOrigin = homeCanonicals.length === 1 && /^https:\/\//.test(homeCanonicals[0]) ? new URL(homeCanonicals[0]).origin : undefined;
 for (const file of files.filter((f) => HTML_FILE.test(f))) {
   const html = readFileSync(file, "utf8");
-  if (!html.includes('http-equiv="Content-Security-Policy"')) problems.push(`${file} has no CSP <meta>`);
+  const csp = cspProblem(html);
+  if (csp) problems.push(`${file} ${csp}`);
   for (const load of foreignLoads(html, siteOrigin)) problems.push(`${file} loads from another origin: ${load.slice(0, 120)}`);
   const page = relative(out, file).split(/[\\/]/).join("/");
   if (NOT_FOUND_PAGES.has(page)) continue;

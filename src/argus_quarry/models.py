@@ -16,10 +16,11 @@ On disk everything is sorted into ``<category>/<subject>/`` subfolders.
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 from typing import Literal, get_args
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 # Ingest lifecycle for a photograph row. ``pending``/``downloading`` support
 # resumability; ``duplicate``/``quarantined`` record *why* a candidate did not
@@ -110,6 +111,20 @@ def normalise_category(raw: str | None) -> str:
 _SLUG_RE = re.compile(r"[^A-Za-z0-9]+")
 
 
+def check_years(*, birth_year: int | None, death_year: int | None, year: int | None = None) -> None:
+    """Refuse years that can't be true: one after the current year, or a death before the birth.
+
+    There is no lower bound: archives carry ancient and BCE (negative) dates. Facets and lightbox filters read
+    these fields, so a bad value is refused where it enters rather than filtered wrong later.
+    """
+    now = datetime.now(UTC).year
+    for name, value in (("birth_year", birth_year), ("death_year", death_year), ("year", year)):
+        if value is not None and value > now:
+            raise ValueError(f"{name} {value} is after the current year ({now})")
+    if birth_year is not None and death_year is not None and death_year < birth_year:
+        raise ValueError(f"death_year {death_year} is before birth_year {birth_year}")
+
+
 def slugify_name(name: str) -> str:
     """Canonical folder-safe subject name, e.g. ``"Red dress"`` -> ``"Red_dress"``."""
     cleaned = _SLUG_RE.sub("_", name.strip()).strip("_")
@@ -143,6 +158,11 @@ class Subject(BaseModel):
     def _normalise_category(cls, v: str) -> str:
         return normalise_category(v)
 
+    @model_validator(mode="after")
+    def _plausible_years(self) -> Subject:
+        check_years(birth_year=self.birth_year, death_year=self.death_year)
+        return self
+
     @property
     def folder(self) -> str:
         """Canonical folder / DB name for this subject (e.g. ``Red_dress``)."""
@@ -151,7 +171,8 @@ class Subject(BaseModel):
     @property
     def query(self) -> str:
         """The primary string a downloader searches the archive with."""
-        return self.search or self.name
+        # A blank search falls back to the name, so a subject always has a query to search with.
+        return (self.search or "").strip() or self.name
 
     @property
     def queries(self) -> list[str]:
@@ -253,6 +274,11 @@ class SourceRecord(BaseModel):
     @classmethod
     def _fetchable(cls, v: str) -> str:
         return fetchable_url(v)
+
+    @model_validator(mode="after")
+    def _plausible_years(self) -> SourceRecord:
+        check_years(birth_year=self.birth_year, death_year=self.death_year, year=self.year)
+        return self
 
 
 class Photograph(BaseModel):

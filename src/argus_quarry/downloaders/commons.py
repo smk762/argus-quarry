@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
 import structlog
 
@@ -41,12 +42,12 @@ def _clean(value: str | None) -> str | None:
 
 
 def _extract_year(*values: str | None) -> int | None:
+    """The first plausible year in ``values``: a year after the current one (``IMG_2099.jpg``) is a number, not a date."""
+    now = datetime.now(UTC).year
     for v in values:
-        if not v:
-            continue
-        m = _YEAR_RE.search(v)
-        if m:
-            return int(m.group(1))
+        for m in _YEAR_RE.finditer(v or ""):
+            if int(m.group(1)) <= now:
+                return int(m.group(1))
     return None
 
 

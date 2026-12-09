@@ -36,6 +36,10 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Fixed
 
+- A subject or record whose `death_year` comes before its `birth_year`, or with any year after the current one, is refused where it enters (a seed file, a downloader), so a wrong value never reaches facets or lightbox filters. Ancient and BCE (negative) years are still accepted. Commons no longer reads a number after the current year in a file name (`IMG_2099.jpg`) as the photo's year: it takes the next plausible year in the value, or none.
+- A subject whose `search` is blank or only whitespace searches by its name, instead of having no query at all.
+- The hosted demo's build check holds every page's CSP to the hash-based policy `scripts/csp.mjs` gives it: one real `<meta>` in `<head>` (CSP text in a comment, a script or the body doesn't count), every directive as `policy()` sets it, and a `script-src` hashing exactly the inline scripts the page ships. Before, any `http-equiv="Content-Security-Policy"` text passed, including a permissive policy.
+- DESIGN §5 and §7 say what the budget counts: only `complete` rows. A `duplicate` row keeps no `file_size`, and an `oversize` row's is the bytes seen before the cut.
 - A retried row stores the licence and credit line this run's licence gate vetted, not the ones it was first inserted with; one the gate now refuses is quarantined with the raw string it was refused for.
 - The semantic index records which item sat at 64 sample rows when it was built, and search refuses (rebuild with `--embeddings-only`) when the metadata index no longer puts those items there: a renamed or swapped shard keeps the row count but would map hits to other items.
 - The Megalith mirror's `consolidate` no longer replaces a working index with an empty one when its offsets were scanned at another revision: it refuses, and the current index keeps serving until a build rescans. A PAX key or value that isn't UTF-8 fails the shard instead of being rewritten with U+FFFD.

@@ -198,8 +198,9 @@ camera_make · camera_model (nullable, EXIF `Make` / `Model`) · capture_medium 
 
 - `sha256` is `UNIQUE` → exact-dup ingest is a no-op (idempotent reruns). A candidate whose bytes
   are already landed keeps its own row, with its own `source`, `source_url`, `licence` and
-  `attribution`, in status `duplicate` with `sha256` left `NULL` (SQLite's `UNIQUE` admits many
-  `NULL`s). Only its file is dropped, so every source that offered the same bytes stays on record.
+  `attribution`, in status `duplicate` with `sha256` and `file_size` left `NULL` (SQLite's `UNIQUE`
+  admits many `NULL`s). Only its file is dropped, so every source that offered the same bytes stays
+  on record, and it counts nothing against the budget (§7).
 - `status` tracks resumability: `pending | downloading | complete | failed`, plus
   the terminal `duplicate` (identical bytes already landed) and `quarantined`
   (no accepted licence) states, and `oversize` (over `QUARRY_MAX_FILE_MB`, §7):
@@ -281,7 +282,10 @@ Each source module must:
 - **Respect a total-archive budget** (`QuarryConfig.max_total_gb`, env
   `QUARRY_MAX_GB`, default e.g. `40`; `0`/unset = unlimited): before each write,
   check the current raw-pool size (`QUARRY_HOME/images`, tracked incrementally
-  from `photographs.file_size` so it's O(1), not a directory walk). When the
+  from `photographs.file_size` so it's O(1), not a directory walk). Only rows with
+  bytes on disk count: the sum is over `status = 'complete'`. A `duplicate` row has
+  no `file_size`, and an `oversize` row's `file_size` is the bytes seen before the
+  cut, not a landed file, so neither counts. When the
   next file would exceed the ceiling, **stop the run cleanly** — mark remaining
   candidates `pending` (resumable later if the cap is raised), log a
   `budget_reached` event, and exit non-error. This bounds disk use predictably

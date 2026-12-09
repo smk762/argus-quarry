@@ -96,6 +96,10 @@ def test_exact_duplicate_bytes_are_deduped(config):
         row = store.get_by_remote_url(b)
         assert row.status == "duplicate" and row.sha256 is None
         assert (row.source_url, row.licence) == (make_record(b).source_url, "PD")
+        # It landed no bytes, so it has no file_size and counts nothing against the budget (DESIGN §5, §7).
+        assert row.file_size is None
+        assert store.total_bytes() == store.get_by_remote_url(a).file_size
+        assert engine.pool_bytes == store.total_bytes()
 
 
 def test_a_matching_phash_never_dedups(config, monkeypatch):
