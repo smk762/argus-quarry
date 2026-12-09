@@ -20,6 +20,7 @@ duckdb = pytest.importorskip("duckdb", reason="archives extra not installed")
 from conftest import make_image_bytes  # noqa: E402
 
 from argus_quarry.archives import SliceSpec, get_archive  # noqa: E402
+from argus_quarry.archives.base import ArchiveUnavailable  # noqa: E402
 from argus_quarry.archives.mirror import MegalithMirror, TarMember, scan_tar, shard_url  # noqa: E402
 from argus_quarry.config import QuarryConfig  # noqa: E402
 from argus_quarry.ingest import IngestEngine, fetch  # noqa: E402
@@ -488,9 +489,12 @@ def test_consolidate_never_stamps_stale_offsets_with_the_current_revision(mirror
     mirror = MegalithMirror(cfg)
     with _net(cfg, hub) as net:
         mirror.build(net)
+    served = mirror.lookup([_flickr(p) for p in images])
+    assert served
     (mirror.work_dir / "REVISION").write_text("someotherrevision\n")  # metadata re-fetched since
-    assert mirror.consolidate() == 0
-    assert mirror.lookup([_flickr(p) for p in images]) == {}
+    with pytest.raises(ArchiveUnavailable, match="current index is kept"):
+        mirror.consolidate()  # never stamps the old offsets with the new revision, nor empties the index
+    assert mirror.lookup([_flickr(p) for p in images]) == served  # the live, self-consistent index still serves
 
 
 def test_offsets_with_no_revision_marker_are_rescanned(mirror_env):
@@ -544,3 +548,12 @@ def test_a_mirror_pinned_to_a_branch_is_refused(mirror_env):
     (mirror.root / "SOURCE.json").write_text(json.dumps({"parts": {"drawthings": {"revision": "main"}}}))
     with pytest.raises(ArchiveUnavailable, match="not a commit SHA"):
         mirror.revision()
+
+
+def test_pax_records_refuse_bytes_that_are_not_utf8():
+    from argus_quarry.archives.mirror import _pax_records
+
+    body = b" path=d/\xff.jpg\n"
+    record = str(len(body) + 2).encode() + body
+    with pytest.raises(ValueError):
+        _pax_records(record)

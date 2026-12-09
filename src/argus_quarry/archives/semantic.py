@@ -52,6 +52,18 @@ DEFAULT_NPROBE = 32
 DEFAULT_CHUNK_ROWS = 131_072
 #: Rows read per contiguous training block: spread over the archive, cheap on a NAS.
 TRAIN_BLOCK = 2048
+#: How many rows, evenly spaced, a build records the item id of: a metadata rebuild that keeps the row count but
+#: moves items (a shard renamed, added and removed, sorted differently) changes at least one of them.
+ANCHORS = 64
+
+
+def anchor_positions(rows: int) -> list[int]:
+    """The rows a build records the item id of: :data:`ANCHORS` evenly spaced over ``rows``, ends included."""
+    if rows <= 0:
+        return []
+    return sorted({round(i * (rows - 1) / max(ANCHORS - 1, 1)) for i in range(ANCHORS)})
+
+
 #: Below this many rows a flat (exact) index beats IVF-PQ and needs no training.
 FLAT_MAX = 100_000
 
@@ -175,8 +187,12 @@ def build_vector_index(
     train_rows: int | None = None,
     threads: int | None = None,
     progress=None,  # noqa: ANN001  (callable(done, total) or None)
+    anchors: dict[int, str] | None = None,
 ) -> dict[str, Any]:
     """Build ``<name>.semantic.*`` from row-aligned embedding files; returns the pointer's metadata.
+
+    ``anchors`` (``items.pos -> id`` at a sample of rows) is stored with the build, so a reader can check the
+    metadata index still puts the same items at those rows (:data:`ANCHORS`).
 
     ``expected_rows`` is the metadata row count: a different total means the files
     are not the matrix that ``items.pos`` points into, and nothing is written.
@@ -233,6 +249,7 @@ def build_vector_index(
             "factory": factory,
             "model": model,
             "sources": [f.name for f in files],
+            "anchors": {str(pos): item for pos, item in (anchors or {}).items()},
             "built_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
         (building / "meta.json").write_text(json.dumps(meta, indent=2))

@@ -202,6 +202,12 @@ def verify(
     repair: bool = Option(
         False, "--repair", help="Mark rows whose files are missing, corrupt or SHA256-mismatched as failed"
     ),
+    recheck_mirror: bool = Option(
+        False,
+        "--recheck-mirror",
+        help="Also ask each mirror-landed photo's primary again (network): a 403 means its owner restricted it "
+        "(0.4.0 and 0.5.0 landed those from the mirror). With --repair such rows are marked failed",
+    ),
 ) -> None:
     """Verify landed files still exist, decode, and match their recorded SHA256.
 
@@ -248,8 +254,19 @@ def verify(
                 ok += 1
 
     typer.echo(f"ok={ok} missing={missing} corrupt={corrupt} sha_mismatch={mismatch}")
-    if (missing or corrupt or mismatch) and not repair:
-        typer.echo("(run with --repair to mark broken rows as failed for re-fetch)")
+    restricted = 0
+    if recheck_mirror:
+        from argus_quarry.ingest import recheck_mirror_landed
+        from argus_quarry.net import NetClient
+
+        with ProvenanceStore(config.db_path) if repair else _open_reader(config) as store, NetClient(config) as net:
+            summary = recheck_mirror_landed(store, net, repair=repair)
+        restricted = len(summary.restricted)
+        typer.echo(
+            f"mirror_landed={summary.checked} restricted_by_owner={restricted} primary_unknown={len(summary.unknown)}"
+        )
+    if (missing or corrupt or mismatch or restricted) and not repair:
+        typer.echo("(run with --repair to mark broken or owner-restricted rows as failed)")
         raise typer.Exit(code=1)
 
 

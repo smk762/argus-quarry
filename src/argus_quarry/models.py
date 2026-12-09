@@ -170,10 +170,19 @@ class Subject(BaseModel):
         return out
 
 
+#: C0 controls, space and DEL, plus the Unicode whitespace a parser may also trim: never part of a fetchable URL.
+_URL_UNSAFE = re.compile(r"[\x00-\x20\x7f\s]")
+
+
 def fetchable_url(url: str) -> str:
     """``url`` if ingest may fetch it: ``http``/``https`` with a host. Anything else (``file:``, ``data:``, ``ftp:``,
     a bare path) is refused when the record is built, before ingest could try it. Which hosts are public is checked
-    where a server-side fetch connects, not here."""
+    where a server-side fetch connects, not here.
+
+    A control character or whitespace anywhere is refused too: ``urlsplit`` drops tabs and newlines and strips a
+    leading control before it parses, so the string it vetted would not be the string a fetcher is handed."""
+    if _URL_UNSAFE.search(url):
+        raise ValueError(f"a URL must not hold control characters or whitespace: {url[:120]!r}")
     parts = urlsplit(url)
     if parts.scheme.lower() not in {"http", "https"} or not parts.hostname:
         raise ValueError(f"not an http(s) URL with a host: {url[:120]!r}")
