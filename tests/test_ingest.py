@@ -139,7 +139,12 @@ def test_non_free_licence_is_quarantined(config):
 
 @pytest.mark.parametrize(
     ("raw", "stored", "status"),
-    [("Public domain", "PD", "complete"), ("CC0 1.0", "CC0", "complete"), ("", "", "quarantined")],
+    [
+        ("Public domain", "PD", "complete"),
+        ("CC0 1.0", "CC0", "complete"),
+        ("All rights reserved", "All rights reserved", "quarantined"),  # the raw label, not a normalised one
+        ("", "", "quarantined"),  # a blank label stays blank: nothing is invented for it
+    ],
 )
 def test_stored_licence_is_the_value_the_gate_vetted(config, raw, stored, status):
     """A landed row records the canonical licence the gate accepted; a quarantined one keeps the raw label."""
@@ -439,3 +444,82 @@ def test_the_capture_device_survives_a_downscale(config):
     config.max_megapixels = 0.05  # the re-encode drops EXIF, so it must be read before
     row = _land(config, make_exif_jpeg(make="HP", model="HP Scanjet G4050"))
     assert row.camera_model == "HP Scanjet G4050" and row.capture_medium == "scan"
+
+
+def test_an_image_over_the_decode_ceiling_is_refused_before_it_is_decoded(config, monkeypatch):
+    from PIL import ImageFile
+
+    import argus_quarry.ingest as ingest
+
+    def no_decode(self):
+        raise AssertionError("decoded an image over the ceiling")
+
+    monkeypatch.setattr(ingest, "MAX_DECODE_PIXELS", 100)  # the 256x256 test image declares 65,536
+    monkeypatch.setattr(ImageFile.ImageFile, "load", no_decode)
+    url = "https://img/bomb.jpg"
+    with ProvenanceStore(config.db_path) as store:
+        out = IngestEngine(config, store, FakeNet(assets={url: make_image_bytes(seed=41)})).ingest_record(
+            make_record(url)
+        )
+    assert out.status == "failed" and "decode ceiling" in out.reason
+
+
+def test_a_jpeg_over_the_megapixel_cap_is_never_decoded_at_full_size(config, monkeypatch):
+    """The byte cap bounds the compressed file, not its decode: a JPEG to be shrunk is decoded at reduced scale."""
+    from PIL import JpegImagePlugin
+
+    decoded: list[tuple[int, int]] = []
+    real_load = JpegImagePlugin.JpegImageFile.load
+
+    def load(self):
+        decoded.append(self.size)
+        return real_load(self)
+
+    monkeypatch.setattr(JpegImagePlugin.JpegImageFile, "load", load)
+    config.max_megapixels = 0.005  # a 256x256 (65,536 px) JPEG is capped to ~70x70
+    url = "https://img/big.jpg"
+    with ProvenanceStore(config.db_path) as store:
+        out = IngestEngine(config, store, FakeNet(assets={url: make_image_bytes(seed=43)})).ingest_record(
+            make_record(url)
+        )
+    assert out.status == "complete"
+    assert decoded and max(w * h for w, h in decoded) < 256 * 256
+
+
+@pytest.mark.parametrize("same_bytes", [True, False])
+def test_a_file_already_at_the_full_hash_name_is_reused_only_if_it_holds_the_same_bytes(
+    config, monkeypatch, same_bytes
+):
+    import argus_quarry.ingest as ingest
+
+    real = ingest._sha256_file
+    monkeypatch.setattr(ingest, "_sha256_file", lambda p: "deadbeef" + real(p)[8:])  # every file shares a short name
+    first, second = make_image_bytes(seed=51), make_image_bytes(seed=52)
+    urls = {"https://img/a.jpg": first, "https://img/b.jpg": second}
+    folder = config.images_dir / "identity" / "Albert_Einstein"
+    folder.mkdir(parents=True)
+    probe = folder / "probe"
+    probe.write_bytes(second)
+    full = f"albert_einstein_1921_commons_{ingest._sha256_file(probe)}.jpg"
+    probe.unlink()
+    (folder / full).write_bytes(second if same_bytes else b"someone else's file")
+    with ProvenanceStore(config.db_path) as store:
+        engine = IngestEngine(config, store, FakeNet(assets=urls))
+        outs = [engine.ingest_record(make_record(u)) for u in urls]
+    if same_bytes:  # an orphan of these very bytes: reused
+        assert [o.status for o in outs] == ["complete", "complete"] and outs[1].filename == full
+    else:  # something else under that name: never overwritten
+        assert [o.status for o in outs] == ["complete", "failed"] and "holds other bytes" in outs[1].reason
+        assert (folder / full).read_bytes() == b"someone else's file"
+
+
+def test_fetch_summary_counts_only_outcome_statuses():
+    from argus_quarry.ingest import FetchSummary, IngestOutcome
+
+    summary = FetchSummary()
+    summary.record(IngestOutcome(status="complete"))
+    assert summary.complete == 1
+    for status in ("budget_reached", "typo"):
+        with pytest.raises(ValueError, match="unknown ingest outcome status"):
+            summary.record(IngestOutcome(status=status))
+    assert summary.budget_reached is False

@@ -502,3 +502,45 @@ def test_offsets_with_no_revision_marker_are_rescanned(mirror_env):
         hub.requests.clear()
         mirror.build(net, shards=["00000"])
     assert any("00000" in url for _m, url, _r in hub.requests)
+
+
+def _pax(key: str, value: str) -> bytes:
+    body = f" {key}={value}\n"
+    n = len(body) + 1
+    n = len(body) + len(str(n))  # the length field counts its own digits
+    return f"{n}{body}".encode()
+
+
+def test_pax_records_parse_and_refuse_malformed_records():
+    from argus_quarry.archives.mirror import _pax_records
+
+    good = _pax("path", "d/a.jpg") + _pax("size", "3")
+    assert _pax_records(good + bytes(10)) == {"path": "d/a.jpg", "size": "3"}  # NUL padding ends it
+    for bad in (
+        b"99 path=d/a.jpg\n",  # length overruns the header
+        good[:-1] + b"X",  # a record not ending in a newline
+        b"5 path=d/a.jpg\n",  # length too short: would misalign every later record
+        b"x path=d/a.jpg\n",  # not a length
+        b"13 pathdajpg\n",  # no key=value
+    ):
+        with pytest.raises(ValueError, match="malformed PAX record"):
+            _pax_records(bad)
+
+
+@pytest.mark.parametrize(
+    ("revision", "shard"),
+    [("main", "00000"), (REV, "../x"), (REV, "00000?x"), (REV, "0/0"), (REV[:-1], "00000"), (REV, "٠٠")],
+)
+def test_shard_url_refuses_anything_but_a_commit_sha_and_a_shard_number(revision, shard):
+    with pytest.raises(ValueError):
+        shard_url(revision, shard)
+
+
+def test_a_mirror_pinned_to_a_branch_is_refused(mirror_env):
+    cfg, _hub = mirror_env
+    from argus_quarry.archives.base import ArchiveUnavailable
+
+    mirror = MegalithMirror(cfg)
+    (mirror.root / "SOURCE.json").write_text(json.dumps({"parts": {"drawthings": {"revision": "main"}}}))
+    with pytest.raises(ArchiveUnavailable, match="not a commit SHA"):
+        mirror.revision()

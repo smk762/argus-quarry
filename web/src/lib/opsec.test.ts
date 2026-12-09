@@ -55,6 +55,26 @@ describe("opsecHits", () => {
     expect(kinds("ends a sentence: 10.0.0.7.")).toEqual(["private IPv4 address"]);
   });
 
+  it("numbers each hit's line, however many hits a long text has", () => {
+    const text = ["ok", "at /home/a", "", "ip 10.0.0.1 and /root/x", ...Array(2000).fill("10.0.0.2")].join("\n");
+    const hits = opsecHits(text, ["ok"]);
+    expect(hits.slice(0, 4).map((h) => [h.line, h.kind])).toEqual([
+      [1, "denylisted term"],
+      [2, "home directory path"],
+      [4, "private IPv4 address"],
+      [4, "home directory path"],
+    ]);
+    expect(hits.at(-1)?.line).toBe(2004);
+  });
+
+  it("scans a text with many hits in linear time, not quadratic", () => {
+    // 20,000 hits over ~600 KB: counting each hit's line from the start took seconds; one line index takes milliseconds.
+    const text = Array(20000).fill("host 10.0.0.1 and pad pad pad").join("\n");
+    const started = performance.now();
+    expect(opsecHits(text)).toHaveLength(20000);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it("refuses a remote home path after host:, and reports a Windows profile once", () => {
     for (const text of ["rsync -a dragon:/home/smk/data", "scp box:/root/keys", "file:/Users/bob", "D:/home/x"]) {
       expect(kinds(text)).toEqual(["home directory path"]);

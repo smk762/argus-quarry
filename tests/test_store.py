@@ -390,8 +390,9 @@ def test_migration_adds_the_capture_device_columns_to_an_existing_pool(config):
                        licence="PD", remote_url="https://img/old.jpg")
         )  # fmt: skip
         store.mark_complete(rid, filename="a.jpg", sha256="aa", width=1, height=1, file_size=1)
-        for col in cols:
-            store._conn.execute(f"ALTER TABLE photographs DROP COLUMN {col}")
+        store._conn.execute("ALTER TABLE photographs DROP COLUMN camera_make")
+        store._conn.execute("ALTER TABLE photographs DROP COLUMN camera_model")
+        store._conn.execute("ALTER TABLE photographs DROP COLUMN capture_medium")
         store._conn.commit()
     with ProvenanceStore.open_readable(config.db_path) as ro:  # read-only: no migration, still serveable
         row = ro.get_by_remote_url("https://img/old.jpg")

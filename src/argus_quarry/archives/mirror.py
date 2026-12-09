@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import uuid
 from collections.abc import Callable, Iterable, Iterator
@@ -58,8 +59,22 @@ _BLOCK = 512
 MAX_EXT_HEADER = 1 << 20
 
 
+#: A dataset revision is pinned only as a full commit SHA: a branch or tag name could serve other bytes later.
+_REVISION = re.compile(r"[0-9a-f]{40}")
+#: Shard names are the archived parquet stems: ASCII digits only (``00000`` … ``00958``).
+_SHARD = re.compile(r"[0-9]{1,6}")
+
+
 def shard_url(revision: str, shard: str) -> str:
-    """The pinned Hugging Face URL of one tar shard."""
+    """The pinned Hugging Face URL of one tar shard.
+
+    Both parts are checked, never escaped: a revision that isn't a commit SHA, or a shard with a ``/``, ``..``,
+    ``?`` or ``#``, would point the URL at other content.
+    """
+    if not _REVISION.fullmatch(revision):
+        raise ValueError(f"mirror revision {revision!r} is not a 40-character commit SHA")
+    if not _SHARD.fullmatch(shard):
+        raise ValueError(f"mirror shard {shard!r} is not a shard number")
     return f"https://huggingface.co/datasets/{MIRROR_REPO}/resolve/{revision}/{shard}.tar"
 
 
@@ -91,22 +106,21 @@ def _checksum_ok(header: bytes) -> bool:
 
 
 def _pax_records(data: bytes) -> dict[str, str]:
-    """``"<len> key=value\\n"`` records of a PAX extended header."""
+    """``"<len> key=value\\n"`` records of a PAX extended header.
+
+    A malformed record raises ``ValueError`` (the shard fails, and is retried next run) rather than yield a
+    truncated or misaligned key or value: ``path`` and ``size`` come from here. Trailing NUL padding ends it.
+    """
     out: dict[str, str] = {}
     pos = 0
-    while pos < len(data):
+    while pos < len(data) and data[pos] != 0:
         space = data.find(b" ", pos)
-        if space < 0:
-            break
-        try:
-            length = int(data[pos:space])
-        except ValueError:
-            break
-        if length <= 0:
-            break
-        key, _, value = data[space + 1 : pos + length - 1].partition(b"=")
+        end = pos + int(data[pos:space]) if space > pos and data[pos:space].isdigit() else -1
+        if end <= space + 1 or end > len(data) or data[end - 1] != ord("\n") or b"=" not in data[space + 1 : end]:
+            raise ValueError(f"malformed PAX record at byte {pos} of its header")
+        key, _, value = data[space + 1 : end - 1].partition(b"=")
         out[key.decode("utf-8", "replace")] = value.decode("utf-8", "replace")
-        pos += length
+        pos = end
     return out
 
 
@@ -210,8 +224,11 @@ class MegalithMirror:
                 f"megalith mirror: no drawthings revision in {manifest}; re-run "
                 "scripts/fetch_public_domain_metadata.py --source megalith --megalith-parts drawthings"
             ) from exc
-        if not isinstance(revision, str) or not revision:
-            raise ArchiveUnavailable(f"megalith mirror: empty drawthings revision in {manifest}")
+        if not isinstance(revision, str) or not _REVISION.fullmatch(revision):
+            raise ArchiveUnavailable(
+                f"megalith mirror: drawthings revision {revision!r} in {manifest} is not a commit SHA; re-run "
+                "scripts/fetch_public_domain_metadata.py"
+            )
         return revision
 
     def shards(self) -> list[str]:
