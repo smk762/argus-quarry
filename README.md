@@ -228,20 +228,23 @@ Copy `.env.example` to `.env`. Key knobs:
 | `QUARRY_USER_AGENT` | _(unset)_ | Fallback UA, used when `COMMONS_USER_AGENT` is unset |
 | `DATASET_DIR` | `./data` | Published view `export` writes into |
 | `QUARRY_PD12M_DIR` / `QUARRY_MEGALITH_DIR` | _(unset)_ | Archived metadata for the [archives](#public-domain-archives) (`<root>/pd12m`, `<root>/megalith`) |
-| `QUARRY_ALLOW_FETCH` | _(unset = off)_ | Let `POST /archives/{name}/fetch` land a slice from the server |
+| `QUARRY_ALLOW_FETCH` | _(unset = off)_ | Let `POST /archives/{name}/fetch` land a slice from the server (needs `QUARRY_FETCH_TOKEN` too) |
+| `QUARRY_FETCH_TOKEN` | _(unset)_ | The bearer token the fetch route requires, 32+ characters (`python -c "import secrets; print(secrets.token_urlsafe(32))"`). Unset or shorter, fetch stays off even with `QUARRY_ALLOW_FETCH=1` |
 | `QUARRY_CORS_ORIGINS` | _(unset)_ | Comma-separated browser origins for `serve` (same as `--cors-origin`). Required for a studio to POST slice fetches; replaces `--cors`'s read-only `*` |
 
 ## HTTP server
 
 A tiny provenance API (FastAPI) over the raw pool. It is read-only apart from
-one opt-in route, the archive slice fetch, which is refused unless
-`QUARRY_ALLOW_FETCH=1` (see [Public-domain archives](#public-domain-archives)).
+one opt-in route, the archive slice fetch, which is refused unless both
+`QUARRY_ALLOW_FETCH=1` and `QUARRY_FETCH_TOKEN` are set (see [Public-domain archives](#public-domain-archives)).
 
-> **The fetch route has no authentication.** Armed, it lets anyone who can reach the port fill the pool (up to
-> `QUARRY_MAX_GB`) and load the archives' hosts. `QUARRY_CORS_ORIGINS` only limits which *browser* pages may call it,
-> not who can. Arm it only on `127.0.0.1` or a trusted private network, never with `--host 0.0.0.0` or a published
-> port on a public interface. A client can't choose what lands: it sends a query, and the server builds every record
-> (URL, licence) from its own index, through the licence gate.
+> **The fetch route takes a bearer token.** Armed, it answers `401` to any request without
+> `Authorization: Bearer <QUARRY_FETCH_TOKEN>`; `QUARRY_ALLOW_FETCH=1` without a token of 32+ characters leaves it off
+> (`fetch_allowed: false`), so a forgotten secret fails closed. The token is a shared secret, not per-user auth and
+> not encryption: over plain HTTP anyone who can watch the traffic can read and replay it, so keep an armed server on
+> `127.0.0.1` or a trusted private network (or behind TLS), and rotate the token by restarting with a new one.
+> `QUARRY_CORS_ORIGINS` still limits which *browser* pages may call the route. A client can't choose what lands: it
+> sends a query, and the server builds every record (URL, licence) from its own index, through the licence gate.
 It powers the
 [argus-studio](https://github.com/smk762/argus-studio) `/gallery` view, the same
 way `/curate` talks to argus-curator on `:8101`.
@@ -319,7 +322,7 @@ suite's `ServiceHealth` with quarry's own `quarry_home` and `fetch_allowed`
 beside it. `status` is always `ok`: quarry gives it no dependency checks, which
 is what keeps it independent of the pool (`GET /health?checks=0` answers the
 same). `read_only` is `true` unless the archive fetch is armed
-(`QUARRY_ALLOW_FETCH=1`). `peer` and `build` repeat the container's `ARGUS_PEER`
+(`QUARRY_ALLOW_FETCH=1` with a `QUARRY_FETCH_TOKEN`). `peer` and `build` repeat the container's `ARGUS_PEER`
 and `ARGUS_BUILD` variables when they are set.
 
 | Endpoint | Returns |
@@ -475,7 +478,7 @@ The server exposes the same thing over HTTP. Every route is `GET` except the fet
 | `GET /archives/{name}/items/{id}` | one item |
 | `GET /archives/{name}/thumb?id=&size=` | WEBP rendered in memory (PD12M), or a 307 to Flickr's own 500px rendition (Megalith) |
 | `GET /archives/{name}/slice?<search filters>&category=&subject=&limit=` | `{slice, matches, will_fetch, command, fetch_allowed}` |
-| `POST /archives/{name}/fetch` (slice JSON body) | NDJSON `start` / `item` / `done` or `error` frames (an `item` frame's `fetched_from` is the URL the bytes came from); **403 unless `QUARRY_ALLOW_FETCH=1`**, with the slice and CLI command in the body; 409 while another fetch runs |
+| `POST /archives/{name}/fetch` (slice JSON body) | NDJSON `start` / `item` / `done` or `error` frames (an `item` frame's `fetched_from` is the URL the bytes came from); **403 unless armed** (`QUARRY_ALLOW_FETCH=1` and `QUARRY_FETCH_TOKEN`), with the slice and CLI command in the body; **401 without `Authorization: Bearer <QUARRY_FETCH_TOKEN>`**; 409 while another fetch runs |
 
 ### Megalith mirror
 

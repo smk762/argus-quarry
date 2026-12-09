@@ -415,11 +415,19 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from argus_quarry.server import create_app  # noqa: E402
 
+#: An armed test server's fetch token (``QUARRY_FETCH_TOKEN``), and the header a client that holds it sends.
+FETCH_TOKEN = "t" * 40
+AUTH = {"Authorization": f"Bearer {FETCH_TOKEN}"}
 
-def _app(cfg: QuarryConfig, monkeypatch, **kw):
+
+def _app(cfg: QuarryConfig, monkeypatch, *, headers: dict | None = None, **kw):
+    """A client for ``create_app``; an armed one (``allow_fetch=True``) gets the token and sends it."""
     monkeypatch.setenv("QUARRY_PD12M_DIR", str(cfg.archive_dirs["pd12m"]))
     monkeypatch.setenv("QUARRY_MEGALITH_DIR", str(cfg.archive_dirs["megalith"]))
-    return TestClient(create_app(home=cfg.home, **kw))
+    if kw.get("allow_fetch"):
+        kw.setdefault("fetch_token", FETCH_TOKEN)
+        headers = AUTH if headers is None else headers
+    return TestClient(create_app(home=cfg.home, **kw), headers=headers or {})
 
 
 def test_archive_listing_and_search(archives_config, monkeypatch):
@@ -500,7 +508,9 @@ def test_thumbs(archives_config, monkeypatch):
 
 def test_cors_allows_post_only_when_fetch_is_enabled(archives_config, monkeypatch):
     def preflight(allow: bool, origins: list[str] | None = None) -> str:
-        app = create_app(home=archives_config.home, cors=True, cors_origins=origins, allow_fetch=allow)
+        app = create_app(
+            home=archives_config.home, cors=True, cors_origins=origins, allow_fetch=allow, fetch_token=FETCH_TOKEN
+        )
         r = TestClient(app).options(
             "/archives/pd12m/fetch",
             headers={"Origin": "http://localhost:3000", "Access-Control-Request-Method": "POST"},
@@ -520,7 +530,7 @@ def test_cors_origins_from_env(archives_config, monkeypatch):
     # The CLI has no other way to hand the server an origin list, so without the
     # env var the studio's fetch button could never pass a POST preflight.
     monkeypatch.setenv("QUARRY_CORS_ORIGINS", "http://localhost:3000/, http://192.168.200.39:3000")
-    client = TestClient(create_app(home=archives_config.home, allow_fetch=True))
+    client = TestClient(create_app(home=archives_config.home, allow_fetch=True, fetch_token=FETCH_TOKEN))
     r = client.options(
         "/archives/pd12m/fetch",
         headers={"Origin": "http://192.168.200.39:3000", "Access-Control-Request-Method": "POST"},
@@ -841,3 +851,56 @@ def test_megalith_licence_label_reads_as_pd_never_cc0():
     from argus_quarry.archives.megalith import LICENCE
 
     assert "cc0" not in LICENCE.lower() and normalise_licence(LICENCE) == "PD"
+
+
+def _spec():
+    return SliceSpec(archive="pd12m", subject="harbour").model_dump(mode="json")
+
+
+@pytest.mark.parametrize(
+    "authorization",
+    [None, "", f"Basic {FETCH_TOKEN}", "Bearer", "Bearer wrong-token-of-the-wrong-length", f"Bearer {FETCH_TOKEN}x"],
+)
+def test_an_armed_fetch_without_its_token_is_401_and_lands_nothing(archives_config, monkeypatch, authorization):
+    headers = {} if authorization is None else {"Authorization": authorization}
+    client = _app(archives_config, monkeypatch, allow_fetch=True, headers=headers, net_factory=lambda _cfg: FakeNet({}))
+    resp = client.post("/archives/pd12m/fetch", json=_spec())
+    assert resp.status_code == 401
+    assert resp.headers["www-authenticate"].startswith("Bearer")
+    assert FETCH_TOKEN not in resp.text
+    assert not archives_config.images_dir.exists() or not any(archives_config.images_dir.rglob("*.*"))
+
+
+@pytest.mark.parametrize("token", [None, "", "short", "x" * 31])
+def test_allow_fetch_without_a_strong_token_is_not_armed(archives_config, monkeypatch, token):
+    """QUARRY_ALLOW_FETCH=1 alone serves no write route: it fails closed, never open to anyone who can reach it."""
+    client = _app(archives_config, monkeypatch, allow_fetch=True, fetch_token=token or "", headers=AUTH)
+    assert client.get("/archives").json()["fetch_allowed"] is False
+    resp = client.post("/archives/pd12m/fetch", json=_spec())
+    assert resp.status_code == 403 and "QUARRY_FETCH_TOKEN" in resp.json()["detail"]
+
+
+def test_the_fetch_token_comes_from_the_environment(archives_config, monkeypatch):
+    monkeypatch.setenv("QUARRY_ALLOW_FETCH", "1")
+    monkeypatch.setenv("QUARRY_FETCH_TOKEN", f"  {FETCH_TOKEN}\n")
+    monkeypatch.setenv("QUARRY_PD12M_DIR", str(archives_config.archive_dirs["pd12m"]))
+    app = create_app(home=archives_config.home, net_factory=lambda _cfg: FakeNet({}))
+    assert TestClient(app).post("/archives/pd12m/fetch", json=_spec()).status_code == 401
+    assert TestClient(app, headers=AUTH).post("/archives/pd12m/fetch", json=_spec()).status_code == 200
+    assert FETCH_TOKEN not in repr(QuarryConfig.from_env(home=archives_config.home))
+
+
+def test_an_anonymous_client_cannot_land_a_slice_on_a_server_armed_by_the_environment(archives_config, monkeypatch):
+    """The deployment as compose arms it (QUARRY_ALLOW_FETCH=1 in the environment): a request with no credentials
+    must land nothing, whether the operator set a token (401) or forgot it (the route stays off, 403)."""
+    assets = {f"https://s3.example/a{i}.jpeg": make_image_bytes(64, seed=i) for i in (1, 4)}
+    monkeypatch.setenv("QUARRY_ALLOW_FETCH", "1")
+    monkeypatch.setenv("QUARRY_PD12M_DIR", str(archives_config.archive_dirs["pd12m"]))
+    spec = SliceSpec(archive="pd12m", subject="Harbour", query=ArchiveQuery(q="harbour")).model_dump(mode="json")
+    for token, refused in ((None, 403), ("s" * 40, 401)):
+        if token:
+            monkeypatch.setenv("QUARRY_FETCH_TOKEN", token)
+        app = create_app(home=archives_config.home, net_factory=lambda _cfg: FakeNet(assets))
+        assert TestClient(app).post("/archives/pd12m/fetch", json=spec).status_code == refused
+        landed = archives_config.images_dir / "identity" / "Harbour"
+        assert not landed.exists() or not any(landed.iterdir())

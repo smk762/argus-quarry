@@ -312,7 +312,7 @@ def serve(
 
     The pool root comes from $QUARRY_HOME (default ./quarry), same as every
     other command. Read-only except the opt-in archive slice fetch
-    (QUARRY_ALLOW_FETCH=1) — see DESIGN.md section 9.
+    (QUARRY_ALLOW_FETCH=1 plus a QUARRY_FETCH_TOKEN its callers send as a bearer token) — see DESIGN.md section 9.
     """
     try:
         import uvicorn

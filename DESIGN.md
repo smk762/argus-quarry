@@ -365,7 +365,8 @@ Next.js frontend, so:
   *slices*. This adds the server's **one** write route, deliberately:
   `POST /archives/{name}/fetch` lands a slice through `IngestEngine` (the same
   licence-gate → dedup → land path as `fetch`). It is off unless
-  `QUARRY_ALLOW_FETCH=1`; when off, the UI downloads the slice JSON and the
+  `QUARRY_ALLOW_FETCH=1` and a `QUARRY_FETCH_TOKEN` of 32+ characters are both
+  set; when off, the UI downloads the slice JSON and the
   operator runs `argus-quarry archives fetch slice.json`. The provenance routes
   below remain strictly read-only.
   *What a client can send:* the body is a `SliceSpec` (`extra="forbid"`): the
@@ -379,10 +380,14 @@ Next.js frontend, so:
   `SliceSpec` lowercases the category and refuses anything but letters, digits,
   `_` and `-`; the subject is slugified (`slugify_name`); and ingest refuses any
   category, subject or source that is empty, `.`, `..` or holds a separator or NUL
-  before it writes anything (`_unsafe_path_part`). *What it does not have:* authentication. An armed
-  server lets anyone who can reach it fill the pool (up to `QUARRY_MAX_GB`) from
-  the archives' hosts, so it is armed only on a loopback or trusted network,
-  never on a public bind (README, "HTTP server").
+  before it writes anything (`_unsafe_path_part`). *Who may call it:* a holder of
+  the fetch token. Armed, the route answers `401` without
+  `Authorization: Bearer <QUARRY_FETCH_TOKEN>` (compared in constant time), and
+  `QUARRY_ALLOW_FETCH=1` with no token, or a short one, leaves it unarmed: a
+  forgotten secret fails closed, never open. The token is one shared secret for
+  the deployment, not per-user auth, and plain HTTP carries it readably, so an
+  armed server still belongs on a loopback or trusted network, or behind TLS
+  (README, "HTTP server"). The CLI's `archives fetch` runs locally and needs none.
 - **Megalith mirror (2026-11, #16):** Flickr photos deleted since Megalith was
   built return 404/410. `archives mirror-index` records where each image sits
   in the Drawthings mirror's tar shards, and ingest falls back to a byte-range read
