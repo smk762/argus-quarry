@@ -12,6 +12,7 @@ CLAUDE.md's "Must never happen (gaps)" until one does. Tests are in `tests/`.
 | A read path mutates the pool, or reads past an un-checkpointed WAL | `test_server::test_read_only_home_with_a_hot_wal_is_unavailable_not_stale`, `test_server::test_legacy_pool_served_read_only_is_unavailable_not_500`, `test_store::test_open_readable_rejects_an_unmigrated_pool` |
 | The server gains a write route other than the opt-in fetch | `test_server::test_no_mutation_endpoints` (`OPT_IN_WRITE_ROUTES`) |
 | A fetch runs without `QUARRY_ALLOW_FETCH=1` | `test_archives::test_fetch_refused_returns_slice_and_command` |
+| A fetch runs without the bearer `QUARRY_FETCH_TOKEN`, or fetch arms with no token or a short one | `test_archives::test_an_armed_fetch_without_its_token_is_401_and_lands_nothing`, `test_archives::test_allow_fetch_without_a_strong_token_is_not_armed` |
 | Two fetches run at once (the second must get 409) | `test_archives::test_a_second_fetch_while_one_runs_is_409` |
 | CORS grants POST to `*`, or credentials with `*` | `test_archives::test_cors_allows_post_only_when_fetch_is_enabled` |
 | Archive code writes outside `$QUARRY_HOME`, or a reader sees a half-built index | `test_archives::test_archives_write_nothing_outside_quarry_home`, `test_archives::test_rebuild_replaces_index_atomically` |

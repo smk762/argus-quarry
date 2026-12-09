@@ -132,7 +132,7 @@ def test_health_is_the_suite_service_health(client):
 
 def test_health_reports_an_armed_fetch_and_the_peer_label(config, seeded, monkeypatch):
     monkeypatch.setenv("ARGUS_PEER", "quarry")  # what a compose file sets beside the argus.peer label
-    body = TestClient(create_app(home=config.home, allow_fetch=True)).get("/health").json()
+    body = TestClient(create_app(home=config.home, allow_fetch=True, fetch_token="t" * 40)).get("/health").json()
     assert body["fetch_allowed"] is True and body["read_only"] is False
     assert body["peer"] == "quarry"
 
