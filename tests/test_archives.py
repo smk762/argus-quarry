@@ -366,6 +366,16 @@ def test_records_pass_the_licence_gate_with_provenance(archives_config):
     rec = next(mg.records(SliceSpec(archive="megalith", subject="street", query=ArchiveQuery(q="tram"))))
     assert normalise_licence(rec.licence) == "PD"
     assert rec.source_url == "https://www.flickr.com/photos/222@N02/9003" and rec.photographer == "222@N02"
+    assert rec.attribution.startswith("Flickr user 222@N02 via Megalith-10m (")
+
+
+def test_megalith_record_without_owner_names_only_the_dataset(archives_config):
+    # regexp_extract yields "" for a url_source with no /photos/<owner>/ segment.
+    mg = get_archive("megalith", archives_config)
+    item = {"url": "https://live.example/x_b.jpg", "source_url": "https://www.flickr.com/x", "collection": ""}
+    rec = mg.to_record(item, category="setting", subject="street")
+    assert rec.photographer is None
+    assert rec.attribution.startswith("Megalith-10m (") and "Flickr user" not in rec.attribution
 
 
 def test_records_respect_limit_across_pages(archives_config):
