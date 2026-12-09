@@ -210,3 +210,14 @@ def test_only_ingest_applies_licence_policy():
     pkg = Path(argus_quarry.__file__).parent
     for path in [*(pkg / "downloaders").rglob("*.py"), *(pkg / "archives").rglob("*.py")]:
         assert not _licence_gate_names(path.read_text()), f"{path.relative_to(pkg)} applies licence policy"
+
+
+def test_a_year_after_this_one_in_a_title_is_a_number_not_a_date():
+    from datetime import UTC, datetime
+
+    from argus_quarry.downloaders.commons import _extract_year
+
+    future = datetime.now(UTC).year + 1
+    assert _extract_year(None, f"IMG_{future}.jpg") is None
+    assert _extract_year(None, f"IMG_{future} harbour 1931.jpg") == 1931  # the next plausible year in the value
+    assert _extract_year("1924:05:01 12:00:00", "1931.jpg") == 1924  # DateTimeOriginal first

@@ -7,8 +7,11 @@ import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { withCsp } from "../../scripts/csp.mjs";
+
 const SCRIPT = fileURLToPath(new URL("../../scripts/check-static.mjs", import.meta.url));
-const CSP = '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'">';
+/** `html` with the CSP <meta> the build gives it (scripts/csp.mjs), hashing the inline scripts it ships. */
+const csp = (html: string) => withCsp(html);
 const CANONICAL = (path: string) => `<link rel="canonical" href="https://quarry.dragonhound.dev${path}"/>`;
 const dirs: string[] = [];
 
@@ -19,7 +22,7 @@ function exportWith(body = "", head = CANONICAL("/")): string {
   mkdirSync(join(out, "tape"));
   writeFileSync(join(out, "tape", "tape.json"), JSON.stringify({ records: [] }));
   writeFileSync(join(out, "_headers"), "/*\n  X-Frame-Options: DENY\n");
-  writeFileSync(join(out, "index.html"), `<!doctype html><html><head>${CSP}${head}</head><body>${body}</body></html>`);
+  writeFileSync(join(out, "index.html"), csp(`<!doctype html><html><head>${head}</head><body>${body}</body></html>`));
   return out;
 }
 
@@ -174,8 +177,8 @@ describe("check-static", () => {
   it("passes a page in a subfolder that names its own URL, and a not-found page that names none", () => {
     const out = exportWith();
     mkdirSync(join(out, "records"));
-    writeFileSync(join(out, "records", "index.html"), `<html><head>${CSP}${CANONICAL("/records/")}</head></html>`);
-    writeFileSync(join(out, "404.html"), `<html><head>${CSP}<meta name="robots" content="noindex"></head></html>`);
+    writeFileSync(join(out, "records", "index.html"), csp(`<html><head>${CANONICAL("/records/")}</head></html>`));
+    writeFileSync(join(out, "404.html"), csp(`<html><head><meta name="robots" content="noindex"></head></html>`));
     expect(check(out)).toEqual({ ok: true, stderr: "" });
   });
 
@@ -195,6 +198,68 @@ describe("check-static", () => {
     const { ok, stderr } = check(exportWith('<link rel="alternate stylesheet" href="https://cdn.example.org/x.css">'));
     expect(ok).toBe(false);
     expect(stderr).toContain("loads from another origin");
+  });
+
+  it("passes the CSP the build gives a page, whatever inline scripts it hashes", () => {
+    expect(check(exportWith("<script>self.__next_f=[]</script>")).ok).toBe(true);
+  });
+
+  /** An export whose home page is exactly `html` (with the home canonical). */
+  function exportOf(html: string): string {
+    const out = exportWith();
+    writeFileSync(join(out, "index.html"), html);
+    return out;
+  }
+  const home = CANONICAL("/");
+
+  it("refuses a CSP <meta> with any policy but the hash-based one", () => {
+    for (const content of ["default-src *", "default-src 'self'", "default-src 'self'; script-src 'self' 'unsafe-inline'"]) {
+      const out = exportOf(`<html><head><meta http-equiv="Content-Security-Policy" content="${content}">${home}</head><body></body></html>`);
+      const { ok, stderr } = check(out);
+      expect(ok, content).toBe(false);
+      expect(stderr).toContain("has a CSP that is not its hash-based policy");
+    }
+  });
+
+  it("refuses a policy with a directive loosened or added", () => {
+    const good = csp(`<html><head>${home}</head><body></body></html>`);
+    for (const [from, to] of [
+      ["object-src 'none'", "object-src *"],
+      ["form-action 'none'", "form-action https://elsewhere.example"],
+      ["trusted-types default", "trusted-types default; frame-src *"],
+    ]) {
+      const { ok, stderr } = check(exportOf(good.replace(from, to)));
+      expect(ok, to).toBe(false);
+      expect(stderr).toContain("has a CSP that is not its hash-based policy");
+    }
+  });
+
+  it("refuses an inline script the CSP doesn't hash", () => {
+    const page = csp(`<html><head>${home}</head><body></body></html>`).replace("</body>", "<script>added()</script></body>");
+    const { ok, stderr } = check(exportOf(page));
+    expect(ok).toBe(false);
+    expect(stderr).toContain("(script-src differ)");
+  });
+
+  it("only counts a real <meta> in <head>, not CSP text in a comment, a script or the body", () => {
+    const meta = csp(`<html><head></head></html>`).match(/<meta http-equiv="Content-Security-Policy"[^>]*>/)![0];
+    for (const page of [
+      `<html><head><!-- ${meta} -->${home}</head><body></body></html>`,
+      `<html><head><script>const tag = '${meta}';</script>${home}</head><body></body></html>`,
+      `<html><head>${home}</head><body>${meta}</body></html>`,
+    ]) {
+      const { ok, stderr } = check(exportOf(page));
+      expect(ok).toBe(false);
+      expect(stderr).toContain("index.html has no CSP <meta>");
+    }
+  });
+
+  it("refuses two CSP <meta>s", () => {
+    const page = csp(`<html><head>${home}</head><body></body></html>`);
+    const meta = page.match(/<meta http-equiv="Content-Security-Policy"[^>]*>/)![0];
+    const { ok, stderr } = check(exportOf(page.replace("</head>", `${meta}</head>`)));
+    expect(ok).toBe(false);
+    expect(stderr).toContain("has 2 CSP <meta>s, not one");
   });
 
   it("checks an uppercase .HTML or a .htm page like any other", () => {
@@ -354,7 +419,7 @@ describe("check-static", () => {
   it("refuses a page whose canonical names another origin than the home page's", () => {
     const out = exportWith();
     mkdirSync(join(out, "records"));
-    const page = (canonical: string) => `<!doctype html><html><head>${CSP}<link rel="canonical" href="${canonical}"/></head><body></body></html>`;
+    const page = (canonical: string) => csp(`<!doctype html><html><head><link rel="canonical" href="${canonical}"/></head><body></body></html>`);
     writeFileSync(join(out, "records", "index.html"), page("https://other.example/records/"));
     const { ok, stderr } = check(out);
     expect(ok).toBe(false);
