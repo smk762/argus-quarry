@@ -358,13 +358,16 @@ def test_records_pass_the_licence_gate_with_provenance(archives_config):
         )
     )
     assert [r.remote_url for r in recs] == ["https://s3.example/a4.jpeg", "https://s3.example/a1.jpeg"]
-    assert {normalise_licence(r.licence) for r in recs} == {"PD", "CC0"}
+    # Every record, one by one: an archive reports the raw licence and never filters (the ingest gate does,
+    # tested in test_ingest), so what is checked here is that each raw string it reports is one the gate takes.
+    assert [normalise_licence(r.licence) for r in recs] == ["PD", "CC0"]
     assert recs[0].subject == "Harbour_views" and recs[0].category == "setting" and recs[0].source == "pd12m"
     assert "Rijksmuseum via PD12M" in recs[0].attribution
 
     mg = get_archive("megalith", archives_config)
-    rec = next(mg.records(SliceSpec(archive="megalith", subject="street", query=ArchiveQuery(q="tram"))))
-    assert normalise_licence(rec.licence) == "PD"
+    mrecs = list(mg.records(SliceSpec(archive="megalith", subject="street", query=ArchiveQuery(q="tram"))))
+    assert mrecs and all(normalise_licence(r.licence) == "PD" for r in mrecs)
+    rec = mrecs[0]
     assert rec.source_url == "https://www.flickr.com/photos/222@N02/9003" and rec.photographer == "222@N02"
     assert rec.attribution.startswith("Flickr user 222@N02 via Megalith-10m (")
 
@@ -378,9 +381,14 @@ def test_megalith_record_without_owner_names_only_the_dataset(archives_config):
     assert rec.attribution.startswith("Megalith-10m (") and "Flickr user" not in rec.attribution
 
 
-def test_records_respect_limit_across_pages(archives_config):
+@pytest.mark.parametrize("query", [ArchiveQuery(), ArchiveQuery(q="a", sort="largest")], ids=["listed", "ranked"])
+@pytest.mark.parametrize("limit", [1, 3])
+def test_records_stop_at_the_slice_limit(archives_config, query, limit):
+    """A slice is one query read up front (no paging): it yields exactly ``limit`` of the index's 4 items."""
     pd = get_archive("pd12m", archives_config)
-    assert len(list(pd.records(SliceSpec(archive="pd12m", subject="x", limit=3)))) == 3
+    assert pd.count(query) > limit
+    recs = list(pd.records(SliceSpec(archive="pd12m", subject="x", limit=limit, query=query)))
+    assert len(recs) == limit and len({r.remote_url for r in recs}) == limit
 
 
 def test_rebuild_replaces_index_atomically(archives_config):
