@@ -23,6 +23,7 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Changed
 
+- **argus-cortex 0.20** (was 0.16). `/health` and the export sidecar's `provenance` block are unchanged: cortex added no field to `ServiceHealth` or `Provenance` between 0.16.1 and 0.20.0. Quarry reads no suite file and holds no GPU lock or broker token, so cortex 0.20's upgrade steps for those don't apply to it.
 - **The archive fetch route needs a bearer token** (`QUARRY_FETCH_TOKEN`, 32+ characters). Armed, `POST /archives/{name}/fetch` answers `401` without `Authorization: Bearer <token>` (compared in constant time). `QUARRY_ALLOW_FETCH=1` with no token or a short one no longer arms the route: it stays off (`fetch_allowed: false`, a `fetch_not_armed` warning in the log), so a forgotten secret fails closed. **Upgrading:** a server armed with `QUARRY_ALLOW_FETCH=1` alone stops landing slices until `QUARRY_FETCH_TOKEN` is set, and a client (argus-vision-demo's studio) must send the token. The CLI's `archives fetch` is local and unchanged.
 - `uv.lock` is committed and CI's `lock` job runs `uv lock --check`, so the pinned set can't drift from `pyproject.toml`. Nothing installs from it yet: CI and the image still take the `pyproject.toml` ranges.
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
