@@ -19,7 +19,7 @@ import structlog
 from argus_cortex.provenance import Provenance
 
 from argus_quarry.config import QuarryConfig
-from argus_quarry.models import Photograph
+from argus_quarry.models import SUBJECT_CATEGORIES, Photograph, normalise_licence
 from argus_quarry.store import ProvenanceStore
 
 logger = structlog.get_logger()
@@ -41,6 +41,9 @@ PRODUCER = "argus-quarry"
 SIDECAR_SCHEMA = "argus-quarry.provenance/1"
 #: Categories whose photos show a real person. Their subjects never consented to their likeness being used.
 LIKENESS_CATEGORIES = frozenset({"identity"})
+#: The categories known to show no person. The mark fails closed: any other category (a new one, a variant
+#: spelling) is marked like a person category, since an absent mark must never read as "no person here".
+NO_LIKENESS_CATEGORIES = frozenset(SUBJECT_CATEGORIES) - LIKENESS_CATEGORIES
 #: The row fields a sidecar carries: licence, where the bytes came from, who made them, and their hash.
 _PROVENANCE_FIELDS = (
     "category", "subject", "title", "photographer", "year", "source", "source_url", "licence",
@@ -73,9 +76,10 @@ def provenance_record(ph: Photograph) -> dict:
 
 
 def likeness_mark(category: str) -> dict:
-    """``likeness_consent: false`` and its note for a person category, else nothing. The sidecar and the
-    ``/photos`` API both carry it, so a consumer reading either one sees the same mark."""
-    if category not in LIKENESS_CATEGORIES:
+    """``likeness_consent: false`` and its note unless ``category`` is one known to show no person
+    (:data:`NO_LIKENESS_CATEGORIES`, compared case- and space-insensitively): an unknown category is marked.
+    The sidecar and the ``/photos`` API both carry it, so a consumer reading either one sees the same mark."""
+    if (category or "").strip().casefold() in NO_LIKENESS_CATEGORIES:
         return {}
     return {
         "likeness_consent": False,
@@ -181,6 +185,12 @@ def export_tree(
     photos = store.iter_photographs(status="complete", licences=licences, subject=subject, category=category)
     for ph in photos:
         if not ph.filename:
+            continue
+        if normalise_licence(ph.licence) is None:
+            # A landed row always stores the licence the gate accepted; one that doesn't (blank, or edited since)
+            # has no provenance to publish, so it never publishes without it.
+            logger.warning("export_unlicensed", subject=ph.subject, filename=ph.filename, licence=ph.licence)
+            result.skipped += 1
             continue
         parts = (ph.category, ph.subject, ph.filename)
         src = config.images_dir.joinpath(*parts)

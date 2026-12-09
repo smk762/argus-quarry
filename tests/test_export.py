@@ -251,3 +251,30 @@ def test_the_sidecar_carries_the_capture_device(config, tmp_path):
     meta = json.loads(sidecar.read_text())
     assert meta["camera_make"] == "Nikon" and meta["camera_model"] == "Nikon SUPER COOLSCAN 5000 ED"
     assert meta["capture_medium"] == "scan"
+
+
+@pytest.mark.parametrize("category", ["identity", "Identity", " identity ", "people", "", "portrait"])
+def test_the_likeness_mark_fails_closed_for_any_category_not_known_to_show_no_person(category):
+    from argus_quarry.export import likeness_mark
+
+    assert likeness_mark(category)["likeness_consent"] is False
+
+
+@pytest.mark.parametrize("category", ["wardrobe", "setting", "concept", "Setting "])
+def test_a_category_known_to_show_no_person_carries_no_mark(category):
+    from argus_quarry.export import likeness_mark
+
+    assert likeness_mark(category) == {}
+
+
+@pytest.mark.parametrize("licence", ["", "All rights reserved"])
+def test_export_never_publishes_a_row_without_an_accepted_licence(config, tmp_path, licence):
+    _land_two(config)
+    dest = tmp_path / "published"
+    with ProvenanceStore(config.db_path) as store:
+        (row,) = store.iter_photographs(category="wardrobe")
+        store._conn.execute("UPDATE photographs SET licence = ? WHERE id = ?", (licence, row.id))
+        store._conn.commit()
+        result = export_tree(config, store, dest, mode="copy")
+    assert result.published == 2 and result.skipped == 1  # _land_two lands three rows; the unlicensed one is held
+    assert not (dest / "wardrobe").exists()  # neither its file nor a sidecar without a licence

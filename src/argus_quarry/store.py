@@ -466,6 +466,13 @@ class ProvenanceStore:
         self._conn.execute("UPDATE photographs SET status = ? WHERE id = ?", (status, photo_id))
         self._conn.commit()
 
+    def set_licence(self, photo_id: int, licence: str, attribution: str | None) -> None:
+        """Record the licence (and credit line) this run's licence gate saw, on a row a retry reuses."""
+        self._conn.execute(
+            "UPDATE photographs SET licence = ?, attribution = ? WHERE id = ?", (licence, attribution, photo_id)
+        )
+        self._conn.commit()
+
     def mark_oversize(self, photo_id: int, seen_bytes: int) -> None:
         """Record a download aborted past ``max_file_bytes``. ``file_size`` holds the bytes seen, a lower bound.
 

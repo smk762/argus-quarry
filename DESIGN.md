@@ -262,8 +262,11 @@ Each source module must:
 - **Respect rate limits** (per-source token bucket in `net.py`; polite `User-Agent`).
 - **Retry** transient network errors with exponential backoff + jitter.
 - **Verify integrity** (content-length, decodes as an image via Pillow).
-- **Record licence + attribution** — a record with no licence is quarantined,
-  not landed.
+- **Record licence + attribution** — a record lands only when its licence normalises
+  to an accepted one (`normalise_licence`: public domain or CC0; a negated or
+  qualified label is refused); anything else, `CC BY-SA 4.0` and blank included, is
+  quarantined, not landed. A landed row stores that canonical licence, a
+  quarantined one the raw string it was refused for.
 - **Prefer high resolution within a configurable cap** (Q3): request the largest
   rendition the API offers, but downscale past a per-file ceiling
   (`QuarryConfig.max_megapixels`, default 12 MP, env `QUARRY_MAX_MEGAPIXELS`).
@@ -371,7 +374,12 @@ Next.js frontend, so:
   `source_url` or `attribution`. The server resolves the query against its own
   local index and builds every `SourceRecord` from that index's rows, so a client
   can neither name a URL to fetch nor assert a licence, and every record still
-  passes the licence gate. *What it does not have:* authentication. An armed
+  passes the licence gate. The category and subject become the landing folder
+  `images/<category>/<subject>/`, so both are checked as one path component:
+  `SliceSpec` lowercases the category and refuses anything but letters, digits,
+  `_` and `-`; the subject is slugified (`slugify_name`); and ingest refuses any
+  category, subject or source that is empty, `.`, `..` or holds a separator or NUL
+  before it writes anything (`_unsafe_path_part`). *What it does not have:* authentication. An armed
   server lets anyone who can reach it fill the pool (up to `QUARRY_MAX_GB`) from
   the archives' hosts, so it is armed only on a loopback or trusted network,
   never on a public bind (README, "HTTP server").

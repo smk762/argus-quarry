@@ -136,3 +136,15 @@ def test_the_exif_reader_and_the_model_share_one_set_of_media():
     from argus_quarry.models import CAPTURE_MEDIA
 
     assert {DIGITAL, SCAN} == CAPTURE_MEDIA
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["ht\ttp://host/a.jpg", "\x01http://host/a.jpg", "https://ho\nst/a.jpg", " https://host/a.jpg", "https://host/a b.jpg",
+     "https://host/a.jpg\r", "https://host/\x7fa.jpg", "https://host/a b.jpg"],
+)  # fmt: skip
+def test_a_record_refuses_a_url_whose_parsed_form_differs_from_its_text(url):
+    from argus_quarry.models import fetchable_url
+
+    with pytest.raises(ValueError, match="control characters or whitespace"):
+        fetchable_url(url)

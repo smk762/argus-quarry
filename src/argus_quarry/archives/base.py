@@ -510,8 +510,11 @@ class Archive(ABC):
             raise ArchiveUnavailable(f"{self.name}: no embeddings under {root} (archive them with --embeddings)")
         with self._connect() as con:
             n, n_pos, max_pos = con.execute("SELECT count(*), count(pos), max(pos) FROM items").fetchone()
-        if n_pos != n or max_pos != n - 1:
-            raise ArchiveUnavailable(f"{self.name}: index rows do not map 1:1 onto embedding rows — rebuild the index")
+            if n_pos != n or max_pos != n - 1:
+                raise ArchiveUnavailable(
+                    f"{self.name}: index rows do not map 1:1 onto embedding rows — rebuild the index"
+                )
+            anchors = self._ids_at(con, sem.anchor_positions(n))
         try:
             return sem.build_vector_index(
                 files,
@@ -524,9 +527,16 @@ class Archive(ABC):
                 train_rows=train_rows,
                 threads=threads,
                 progress=progress,
+                anchors=anchors,
             )
         except sem.SemanticUnavailable as exc:
             raise ArchiveUnavailable(str(exc)) from exc
+
+    @staticmethod
+    def _ids_at(con, positions: list[int]) -> dict[int, str]:  # noqa: ANN001
+        """``pos -> id`` for the given ``items.pos`` values (a pos no item has is simply absent)."""
+        rows = con.execute("SELECT pos, id FROM items WHERE pos IN (SELECT unnest(?::BIGINT[]))", [positions])
+        return {int(pos): item for pos, item in rows.fetchall()}
 
     # ── museum catalogue dates (#52) ──────────────────────────────────
     def museum_status(self) -> dict[str, Any] | None:
@@ -763,6 +773,14 @@ class Archive(ABC):
         if n_items != index.rows:
             raise ArchiveUnavailable(
                 f"{self.name}: embeddings index has {index.rows:,} rows but the metadata index {n_items:,} — "
+                f"rebuild it with `argus-quarry archives index {self.name} --embeddings-only`"
+            )
+        # Same row count is not same rows: the build recorded which item sat at a sample of rows, and a metadata
+        # rebuild that moved items (a renamed or swapped shard) would map every hit after the move to another item.
+        anchors = {int(p): item for p, item in (index.meta.get("anchors") or {}).items()}
+        if anchors and self._ids_at(con, list(anchors)) != anchors:
+            raise ArchiveUnavailable(
+                f"{self.name}: the metadata index no longer puts the embedded items at the embedding rows — "
                 f"rebuild it with `argus-quarry archives index {self.name} --embeddings-only`"
             )
         exclude = None

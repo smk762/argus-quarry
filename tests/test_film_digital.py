@@ -436,26 +436,28 @@ def test_a_thumbnail_that_fails_to_save_leaves_no_file_behind(tmp_path, monkeypa
     assert list(tmp_path.iterdir()) == [src]
 
 
-def _index_with(tmp_path, items: str, scores_sql: str):
+def _index_with(tmp_path, items: list[tuple], scores: list[tuple]):
+    """An index with ``items`` rows ``(pos, id, url, collection, tone)`` and an era scores file with ``scores``
+    rows ``(pos, era, era_conf)``; every value is a bound parameter."""
     import duckdb
 
-    from argus_quarry.archives.base import sql_path
-
-    index, scores = tmp_path / "pd12m.duckdb", tmp_path / "pd12m.era.parquet"
+    index, scores_path = tmp_path / "pd12m.duckdb", tmp_path / "pd12m.era.parquet"
     with duckdb.connect(str(index)) as con:
         con.execute("CREATE TABLE items (pos BIGINT, id VARCHAR, url VARCHAR, collection VARCHAR, tone VARCHAR)")
-        con.execute(f"INSERT INTO items VALUES {items}")
-    duckdb.execute(f"COPY ({scores_sql}) TO {sql_path(scores)} (FORMAT parquet)")
-    return index, scores
+        con.executemany("INSERT INTO items VALUES (?, ?, ?, ?, ?)", items)
+    with duckdb.connect() as con:
+        con.execute("CREATE TABLE s (pos BIGINT, era INTEGER, era_conf DOUBLE, kind INTEGER, kind_conf DOUBLE)")
+        con.executemany("INSERT INTO s VALUES (?, ?, ?, 0, 0.9)", scores)
+        con.table("s").write_parquet(str(scores_path))
+    return index, scores_path
 
 
 def test_draw_never_counts_a_row_with_no_confidence_as_high_confidence(tmp_path):
     era = fds.ze.ERAS.index("2000-now")
     index, scores = _index_with(
         tmp_path,
-        "(0, 'a', 'u0', 'Flickr', 'color'), (1, 'b', 'u1', 'Flickr', 'color')",
-        f"SELECT range AS pos, {era} AS era, CASE WHEN range = 0 THEN 0.9 END AS era_conf, 0 AS kind,"
-        " 0.9 AS kind_conf FROM range(2)",
+        [(0, "a", "u0", "Flickr", "color"), (1, "b", "u1", "Flickr", "color")],
+        [(0, era, 0.9), (1, era, None)],
     )
     rows, population = fds.draw(index, scores, seed=1)
     assert [r["id"] for r in rows] == ["a"]
@@ -466,8 +468,8 @@ def test_draw_keeps_a_row_with_no_collection(tmp_path):
     era = fds.ze.ERAS.index("2000-now")
     index, scores = _index_with(
         tmp_path,
-        "(0, 'a', 'u0', NULL, 'color'), (1, 'b', 'u1', 'iNaturalist', 'color')",
-        f"SELECT range AS pos, {era} AS era, 0.9 AS era_conf, 0 AS kind, 0.9 AS kind_conf FROM range(2)",
+        [(0, "a", "u0", None, "color"), (1, "b", "u1", "iNaturalist", "color")],
+        [(0, era, 0.9), (1, era, 0.9)],
     )
     rows, population = fds.draw(index, scores, seed=1)
     assert [r["id"] for r in rows] == ["a"]
@@ -475,6 +477,8 @@ def test_draw_keeps_a_row_with_no_collection(tmp_path):
 
 
 def test_draw_closes_its_connection(tmp_path, monkeypatch):
+    era = fds.ze.ERAS.index("2000-now")
+    index, scores = _index_with(tmp_path, [(0, "a", "u0", "Flickr", "color")], [(0, era, 0.9)])
     real = fds.duckdb.connect
     opened = []
 
@@ -483,14 +487,9 @@ def test_draw_closes_its_connection(tmp_path, monkeypatch):
         opened.append(con)
         return con
 
-    monkeypatch.setattr(fds.duckdb, "connect", connect)
-    era = fds.ze.ERAS.index("2000-now")
-    index, scores = _index_with(
-        tmp_path,
-        "(0, 'a', 'u0', 'Flickr', 'color')",
-        f"SELECT range AS pos, {era} AS era, 0.9 AS era_conf, 0 AS kind, 0.9 AS kind_conf FROM range(1)",
-    )
+    monkeypatch.setattr(fds.duckdb, "connect", connect)  # after the fixture's own connections: only draw()'s count
     fds.draw(index, scores, seed=1)
-    con = opened[-1]
-    with pytest.raises(fds.duckdb.ConnectionException):
-        con.execute("SELECT 1")
+    assert opened, "draw() opened no connection through duckdb.connect"
+    for con in opened:
+        with pytest.raises(fds.duckdb.ConnectionException):
+            con.execute("SELECT 1")

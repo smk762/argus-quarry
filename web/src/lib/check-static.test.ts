@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 
 const SCRIPT = fileURLToPath(new URL("../../scripts/check-static.mjs", import.meta.url));
@@ -25,6 +26,41 @@ function exportWith(body = "", head = CANONICAL("/")): string {
 function check(out: string, denylist = "") {
   const run = spawnSync(process.execPath, [SCRIPT, out], { encoding: "utf8", env: { ...process.env, OPSEC_DENYLIST: denylist } });
   return { ok: run.status === 0, stderr: run.stderr };
+}
+
+/** A PNG chunk: length, type, data, CRC. */
+function pngChunk(type: string, data: Buffer): Buffer {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, "latin1");
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])) >>> 0, 0);
+  return Buffer.concat([head, data, crc]);
+}
+/** A 1x1 PNG, well formed from signature to IEND, with `extra` chunks before its pixels. */
+function png(...extra: Buffer[]): Buffer {
+  const ihdr = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0]);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", ihdr),
+    ...extra,
+    pngChunk("IDAT", deflateSync(Buffer.from([0, 0]))),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+/** A WebP whose RIFF chunks tile the file: a VP8L stub that reads like random pixels, then `extra` chunks. */
+function webp(...extra: [string, Buffer][]): Buffer {
+  const chunk = ([type, data]: [string, Buffer]) => {
+    const head = Buffer.alloc(8);
+    head.write(type, 0, "latin1");
+    head.writeUInt32LE(data.length, 4);
+    return Buffer.concat([head, data, Buffer.alloc(data.length % 2)]);
+  };
+  const body = Buffer.concat([Buffer.from("WEBP"), chunk(["VP8L", Buffer.from("~/x random-looking pixel bytes")]), ...extra.map(chunk)]);
+  const riff = Buffer.alloc(8);
+  riff.write("RIFF", 0, "latin1");
+  riff.writeUInt32LE(body.length, 4);
+  return Buffer.concat([riff, body]);
 }
 
 afterEach(() => {
@@ -262,15 +298,67 @@ describe("check-static", () => {
 
   it("scans text with NUL bytes under an image name, and checks the denylist even in a real image", () => {
     const out = exportWith();
-    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
     writeFileSync(join(out, "padded.png"), Buffer.concat([Buffer.from([0, 0, 0]), Buffer.from("\n/home/alice/build\n")]));
-    writeFileSync(join(out, "real.png"), Buffer.concat([png, Buffer.from(" made on gpu-box-7 by /home/alice ")]));
+    // The term sits in a pixel chunk, which only the denylist reads.
+    writeFileSync(join(out, "real.png"), png(pngChunk("IDAT", Buffer.from(" made on gpu-box-7 "))));
     const { ok, stderr } = check(out, "gpu-box-7");
     expect(ok).toBe(false);
     expect(stderr).toContain("padded.png:2: home directory path"); // a NUL no longer exempts a file
-    expect(stderr).toMatch(/real\.png:\d+: denylisted term/); // the denylist reads every file
-    expect(stderr).not.toMatch(/real\.png:\d+: home directory path/); // a verified PNG skips only the patterns
+    expect(stderr).toMatch(/real\.png:\d+: denylisted term/); // the denylist reads every file's raw bytes
     expect(stderr).not.toContain("gpu-box-7");
+  });
+
+  it("passes well-formed images whose pixel bytes look like paths, and scans their metadata chunks", () => {
+    const clean = exportWith();
+    writeFileSync(join(clean, "a.png"), png(pngChunk("IDAT", Buffer.from("~/x"))));
+    writeFileSync(join(clean, "b.webp"), webp());
+    expect(check(clean)).toEqual({ ok: true, stderr: "" });
+
+    const out = exportWith();
+    writeFileSync(join(out, "text.png"), png(pngChunk("tEXt", Buffer.from("Author\0alice@example.org"))));
+    writeFileSync(join(out, "ztxt.png"), png(pngChunk("zTXt", Buffer.concat([Buffer.from("Comment\0\0"), deflateSync("/home/alice/shots")]))));
+    writeFileSync(join(out, "exif.webp"), webp(["EXIF", Buffer.from("Exif\0\0 owner 192.168.1.20 ")]));
+    writeFileSync(join(out, "xmp.webp"), webp(["XMP ", Buffer.from("<x:xmpmeta>/Users/bob/Pictures</x:xmpmeta>")]));
+    const comment = Buffer.from("by bob@example.org");
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xfe, 0, comment.length + 2]), comment, Buffer.from([0xff, 0xd9])]);
+    writeFileSync(join(out, "c.jpg"), jpeg);
+    const { ok, stderr } = check(out);
+    expect(ok).toBe(false);
+    expect(stderr).toContain("text.png (metadata): email address");
+    expect(stderr).toContain("ztxt.png (metadata): home directory path");
+    expect(stderr).toContain("exif.webp (metadata): private IPv4 address");
+    expect(stderr).toContain("xmp.webp (metadata): home directory path");
+    expect(stderr).toContain("c.jpg (metadata): email address");
+  });
+
+  it("scans an image whole when it doesn't parse to its end: text behind a valid header, or after IEND", () => {
+    const out = exportWith();
+    writeFileSync(join(out, "header.png"), Buffer.concat([png().subarray(0, 8), Buffer.from("\n/home/alice/build\n")]));
+    writeFileSync(join(out, "trailer.png"), Buffer.concat([png(), Buffer.from("\n/home/alice/build\n")]));
+    writeFileSync(join(out, "riff.webp"), Buffer.concat([webp(), Buffer.from("\n/home/alice/build\n")]));
+    const { ok, stderr } = check(out);
+    expect(ok).toBe(false);
+    for (const name of ["header.png", "trailer.png", "riff.webp"]) expect(stderr).toMatch(new RegExp(`${name.replace(".", "\\.")}:\\d+: home directory path`));
+  });
+
+  it("refuses an SVG that loads from another origin", () => {
+    const out = exportWith();
+    writeFileSync(join(out, "logo.svg"), '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://upload.wikimedia.org/b.jpg"/></svg>');
+    writeFileSync(join(out, "ok.svg"), '<svg xmlns="http://www.w3.org/2000/svg"><a href="https://github.com/x"><use href="#a"/></a></svg>');
+    const { ok, stderr } = check(out);
+    expect(ok).toBe(false);
+    expect(stderr).toContain("logo.svg loads from another origin: <image href=https://upload.wikimedia.org/b.jpg>");
+    expect(stderr).not.toContain("ok.svg");
+  });
+
+  it("refuses a page whose canonical names another origin than the home page's", () => {
+    const out = exportWith();
+    mkdirSync(join(out, "records"));
+    const page = (canonical: string) => `<!doctype html><html><head>${CSP}<link rel="canonical" href="${canonical}"/></head><body></body></html>`;
+    writeFileSync(join(out, "records", "index.html"), page("https://other.example/records/"));
+    const { ok, stderr } = check(out);
+    expect(ok).toBe(false);
+    expect(stderr).toContain("names https://other.example/records/ as its canonical");
   });
 
   it("scans an inline script whose other attributes mention src=", () => {

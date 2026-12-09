@@ -482,3 +482,20 @@ def test_metadata_rebuilt_over_more_rows_is_unavailable_not_misaligned(built, en
     for query in (ArchiveQuery(semantic="cat", collections=["Even"]), ArchiveQuery(similar_to="p9999")):
         with pytest.raises(ArchiveUnavailable, match="--embeddings-only"):
             archive.search(query)
+
+
+def test_metadata_rebuilt_with_the_same_rows_in_another_order_is_unavailable_not_misaligned(built, pd12m_root):
+    """A renamed shard keeps the row count but moves every item after it: hits must not map to other items."""
+    meta = pd12m_root / "metadata" / "metadata"
+    (meta / "pd12m.000.parquet").rename(meta / "pd12m.999.parquet")  # its 250 rows now sort last
+    archive = get_archive("pd12m", built)
+    archive.build_index()
+    assert sem.read_pointer(built.archive_index_dir, "pd12m")["rows"] == N  # the count check alone would pass
+    for query in (ArchiveQuery(semantic="cat"), ArchiveQuery(similar_to="p0003")):
+        with pytest.raises(ArchiveUnavailable, match="no longer puts the embedded items"):
+            archive.search(query)
+
+
+def test_a_build_records_anchor_ids_that_match_the_index(built):
+    anchors = sem.read_pointer(built.archive_index_dir, "pd12m")["anchors"]
+    assert len(anchors) == min(sem.ANCHORS, N) and anchors["0"] == "p0000" and anchors[str(N - 1)] == f"p{N - 1:04d}"

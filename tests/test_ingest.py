@@ -578,3 +578,65 @@ def test_a_primary_that_fails_in_transit_never_falls_back_to_a_mirror(config):
         out = IngestEngine(config, store, net).ingest_record(record)
     assert out.status == "failed"
     assert net.downloads == [primary]
+
+
+def test_a_retried_row_stores_the_licence_this_run_vetted(config):
+    url = "https://img/relicensed.jpg"
+    with ProvenanceStore(config.db_path) as store:
+        engine = IngestEngine(config, store, FakeNet(assets={}))  # first attempt fails: no asset
+        assert engine.ingest_record(make_record(url, licence="CC0 1.0")).status == "failed"
+        engine.net = FakeNet(assets={url: make_image_bytes(seed=51)})
+        out = engine.ingest_record(make_record(url, licence="Public domain"))
+        assert out.status == "complete"
+        assert store.get_photograph(out.photo_id).licence == "PD"
+
+
+def test_a_retried_row_the_gate_now_refuses_keeps_the_raw_licence(config):
+    url = "https://img/withdrawn.jpg"
+    with ProvenanceStore(config.db_path) as store:
+        engine = IngestEngine(config, store, FakeNet(assets={}))
+        first = engine.ingest_record(make_record(url, licence="Public domain"))
+        assert first.status == "failed"
+        assert engine.ingest_record(make_record(url, licence="All rights reserved")).status == "quarantined"
+        row = store.get_photograph(first.photo_id)
+        assert (row.status, row.licence) == ("quarantined", "All rights reserved")
+
+
+def test_a_recheck_finds_mirror_landed_rows_whose_owner_now_restricts_them(config):
+    """0.4.0 / 0.5.0 landed a 403 photo from the mirror: the recheck asks each primary again and repairs those."""
+    from argus_quarry.ingest import recheck_mirror_landed
+    from argus_quarry.models import Alternate
+    from argus_quarry.net import RemoteGone
+
+    urls = {name: (f"https://img/{name}.jpg", f"https://mirror/{name}.jpg") for name in ("private", "deleted", "own")}
+    net = _GoneNet({m: make_image_bytes(seed=60 + i) for i, (_p, m) in enumerate(urls.values())}, gone=set())
+    net.assets[urls["own"][0]] = make_image_bytes(seed=70)
+    with ProvenanceStore(config.db_path) as store:
+        engine = IngestEngine(config, store, net)
+        ids = {}
+        for name, (primary, mirror) in urls.items():
+            record = make_record(primary).model_copy(
+                update={
+                    "alternates": [Alternate(remote_url=mirror, rate_source="m")],
+                    "prefer_alternates": name != "own",
+                }
+            )
+            out = engine.ingest_record(record)
+            assert out.status == "complete", out
+            ids[name] = out.photo_id
+
+        class _Owner(_GoneNet):
+            def resolve_redirect(self, url, *, source="default"):
+                if url == urls["private"][0]:
+                    raise RemoteGone(url, 403)
+                if url == urls["deleted"][0]:
+                    raise RemoteGone(url, 404)
+                return url
+
+        found = recheck_mirror_landed(store, _Owner({}), repair=False)
+        assert (found.checked, found.restricted, found.unknown) == (2, [ids["private"]], [])  # "own" came direct
+        assert store.get_photograph(ids["private"]).status == "complete"  # a report changes nothing
+        recheck_mirror_landed(store, _Owner({}), repair=True)
+        assert [store.get_photograph(ids[n]).status for n in ("private", "deleted", "own")] == [
+            "failed", "complete", "complete"
+        ]  # fmt: skip

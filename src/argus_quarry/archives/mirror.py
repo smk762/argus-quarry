@@ -109,7 +109,9 @@ def _pax_records(data: bytes) -> dict[str, str]:
     """``"<len> key=value\\n"`` records of a PAX extended header.
 
     A malformed record raises ``ValueError`` (the shard fails, and is retried next run) rather than yield a
-    truncated or misaligned key or value: ``path`` and ``size`` come from here. Trailing NUL padding ends it.
+    truncated or misaligned key or value: ``path`` and ``size`` come from here. Keys and values must be UTF-8
+    (``UnicodeDecodeError`` is a ``ValueError``): a replaced byte would name another member. Trailing NUL
+    padding ends it.
     """
     out: dict[str, str] = {}
     pos = 0
@@ -119,7 +121,7 @@ def _pax_records(data: bytes) -> dict[str, str]:
         if end <= space + 1 or end > len(data) or data[end - 1] != ord("\n") or b"=" not in data[space + 1 : end]:
             raise ValueError(f"malformed PAX record at byte {pos} of its header")
         key, _, value = data[space + 1 : end - 1].partition(b"=")
-        out[key.decode("utf-8", "replace")] = value.decode("utf-8", "replace")
+        out[key.decode("utf-8")] = value.decode("utf-8")
         pos = end
     return out
 
@@ -158,11 +160,11 @@ def scan_tar(read: Callable[[int, int], bytes], *, window: int = SCAN_WINDOW) ->
         if typeflag == b"x":
             pending.update(_pax_records(get(data, size)))
         elif typeflag == b"L":
-            pending["path"] = get(data, size).rstrip(b"\0").decode("utf-8", "replace")
+            pending["path"] = get(data, size).rstrip(b"\0").decode("utf-8")
         elif typeflag in (b"0", b"\0", b"7"):
-            name = header[:100].rstrip(b"\0").decode("utf-8", "replace")
+            name = header[:100].rstrip(b"\0").decode("utf-8")
             if header[257:263] == b"ustar\0" and header[345:500].strip(b"\0"):  # POSIX only: GNU puts atime here
-                name = header[345:500].rstrip(b"\0").decode("utf-8", "replace") + "/" + name
+                name = header[345:500].rstrip(b"\0").decode("utf-8") + "/" + name
             try:
                 size = int(pending.get("size", size))
             except ValueError:
@@ -338,19 +340,23 @@ class MegalithMirror:
         revision = self.revision()
         drawthings = self._drawthings()
         duckdb = _duckdb()
+        scanned_at = self._offsets_revision()
+        if scanned_at != revision and any(self.shards_dir.glob("*.tsv")):
+            # Never stamp offsets scanned at another revision with this one: they'd range-read other bytes. Nor
+            # replace the live index with an empty one: it is self-consistent (its meta revision is its offsets'),
+            # so it keeps serving until `build` rescans.
+            logger.warning("mirror_offsets_stale", scanned_at=scanned_at, revision=revision)
+            raise ArchiveUnavailable(
+                f"megalith mirror: offsets were scanned at revision {scanned_at!r}, the archive is pinned at "
+                f"{revision!r}: run the mirror build to rescan (the current index is kept)"
+            )
         self.config.archive_index_dir.mkdir(parents=True, exist_ok=True)
         token = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
         tmp = self.config.archive_index_dir / f".megalith-mirror.{token}.building.duckdb"
         con = duckdb.connect(str(tmp))
         built = False
-        scanned_at = self._offsets_revision()
-        stale = scanned_at != revision
-        if stale and any(self.shards_dir.glob("*.tsv")):
-            # Never stamp offsets scanned at another revision with this one: they'd range-read
-            # other bytes. An empty table until `build` rescans.
-            logger.warning("mirror_offsets_stale", scanned_at=scanned_at, revision=revision)
         try:
-            if not stale and any(self.shards_dir.glob("*.tsv")):
+            if any(self.shards_dir.glob("*.tsv")):
                 offsets = f"""
                     SELECT regexp_extract(filename, '([0-9]+)\\.tsv$', 1) AS shard, key, "offset", size
                     FROM read_csv({sql_path(self.shards_dir / "*.tsv")}, header = true, delim = '\t',
@@ -377,7 +383,7 @@ class MegalithMirror:
             """)
             con.execute(
                 "CREATE TABLE meta AS SELECT ? AS repo, ? AS revision, ? AS shards, now() AS built_at",
-                [MIRROR_REPO, revision, 0 if stale else len(self.scanned())],
+                [MIRROR_REPO, revision, len(self.scanned())],
             )
             n = con.execute("SELECT count(*) FROM members").fetchone()[0]
             built = True

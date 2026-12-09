@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -237,6 +237,9 @@ class IngestEngine:
             raise BudgetReached(f"pool at {self._pool_bytes} bytes, cap {self.config.max_total_bytes}")
 
         subject_id = self._upsert_subject(record)
+        if existing is not None:
+            # A retried row stores what this run's gate vetted, not the licence it was first inserted with.
+            self.store.set_licence(existing.id, canon, record.attribution)
         photo_id = existing.id if existing else self._insert_pending(record, subject_id, canon)
         self.store.set_status(photo_id, "downloading")
 
@@ -416,6 +419,7 @@ class IngestEngine:
         """Record a refused candidate. Its ``licence`` is the source's raw string: the gate found no accepted
         licence to normalise it to, and the raw string is what a reviewer needs to see why it was refused."""
         if existing is not None:
+            self.store.set_licence(existing.id, record.licence, record.attribution)
             self.store.set_status(existing.id, "quarantined")
             return
         subject_id = self._upsert_subject(record)
@@ -510,4 +514,39 @@ def fetch(engine: IngestEngine, records) -> FetchSummary:
             logger.info("run_stopped", reason="budget_reached", pool_bytes=engine.pool_bytes)
             break
         summary.record(outcome)
+    return summary
+
+
+@dataclass
+class RecheckSummary:
+    checked: int = 0
+    restricted: list[int] = field(default_factory=list)  # photo ids whose primary now answers 403
+    unknown: list[int] = field(default_factory=list)  # photo ids whose primary gave no answer
+
+
+def recheck_mirror_landed(store: ProvenanceStore, net: NetClient, *, repair: bool = False) -> RecheckSummary:
+    """Ask each primary again (one ``HEAD``) for every landed row a mirror served (``fetched_from`` set).
+
+    0.4.0 and 0.5.0 landed a photo from a mirror when its primary answered ``403`` (made private or restricted by
+    its owner), which ingest no longer does. A row whose primary answers ``403`` now is reported, and with
+    ``repair`` set ``failed``: export and ``/photos`` (complete rows only) stop serving it, and a rerun lands it
+    again if its owner makes it public. Its file stays in the pool until then. A primary that answers ``404`` /
+    ``410`` is a deleted photo, the mirror's legitimate case; one that gives no answer is reported as unknown.
+    """
+    summary = RecheckSummary()
+    for ph in store.iter_photographs(status="complete"):
+        if not ph.fetched_from or ph.fetched_from == ph.remote_url or ph.id is None:
+            continue
+        summary.checked += 1
+        try:
+            net.resolve_redirect(ph.remote_url, source=ph.source)
+        except RemoteGone as exc:
+            if exc.status == RESTRICTED_STATUS:
+                summary.restricted.append(ph.id)
+                logger.info("restricted_by_owner", url=ph.remote_url, photo_id=ph.id, repaired=repair)
+                if repair:
+                    store.set_status(ph.id, "failed")
+        except Exception as exc:
+            summary.unknown.append(ph.id)
+            logger.warning("primary_access_unknown", url=ph.remote_url, photo_id=ph.id, error=str(exc))
     return summary

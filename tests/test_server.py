@@ -244,11 +244,14 @@ def test_a_person_photo_carries_the_sidecars_likeness_mark_in_the_api(client, se
     """The export sidecar marks a person photo ``likeness_consent: false``; the API must not drop it."""
     from argus_quarry.export import likeness_mark
 
-    for path in (f"/photos/{seeded['with_file']}", "/photos?category=identity"):
-        body = client.get(path).json()
-        for photo in body.get("photos", [body]):
-            assert photo["likeness_consent"] is False
-            assert {k: photo[k] for k in ("likeness_consent", "likeness_note")} == likeness_mark("identity")
+    one = client.get(f"/photos/{seeded['with_file']}").json()
+    listed = client.get("/photos", params={"category": "identity"}).json()["photos"]
+    # Both identity photos the fixture lands, each checked: an empty or wrong list can't pass vacuously.
+    assert sorted(p["id"] for p in listed) == sorted([seeded["with_file"], seeded["no_file"]])
+    for photo in [one, *listed]:
+        assert photo["category"] == "identity"
+        assert photo["likeness_consent"] is False
+        assert {k: photo[k] for k in ("likeness_consent", "likeness_note")} == likeness_mark("identity")
     assert "likeness_consent" not in client.get(f"/photos/{seeded['wardrobe']}").json()
 
 
