@@ -105,16 +105,19 @@ class MegalithArchive(Archive):
         """
 
     def to_record(self, item: dict[str, Any], *, category: str, subject: str) -> SourceRecord:
+        # regexp_extract gives "" when url_source has no /photos/<owner>/ segment.
+        owner = item.get("collection") or None
+        via = f"Megalith-10m ({DATASET_URL})"
         return SourceRecord(
             subject=subject,
             category=category,
             title=(item.get("caption") or "")[:200] or None,
-            photographer=item.get("collection"),
+            photographer=owner,
             remote_url=item["url"],
             source=self.source,
             source_url=item["source_url"],
             licence=LICENCE,
-            attribution=f"Flickr user {item['collection']} via Megalith-10m ({DATASET_URL})",
+            attribution=f"Flickr user {owner} via {via}" if owner else via,
         )
 
     def records(self, spec: SliceSpec) -> Iterator[SourceRecord]:
