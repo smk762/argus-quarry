@@ -5,6 +5,7 @@ import pytest
 from argus_quarry.models import (
     DEFAULT_CATEGORY,
     Person,
+    Photograph,
     Subject,
     is_accepted_licence,
     normalise_category,
@@ -117,3 +118,21 @@ def test_a_record_keeps_an_http_url_with_its_byte_range():
 
     url = "https://huggingface.co/x/resolve/abc/00000.tar#bytes=0-9"
     assert Alternate(remote_url=url, rate_source="m").remote_url == url
+
+
+@pytest.mark.parametrize("field,value", [("captured_at_source", "exif_scan"), ("capture_medium", "Scan")])
+def test_a_photograph_refuses_a_capture_label_outside_its_closed_set(field, value):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Photograph(
+            subject_id=1, subject="A", source="commons", source_url="https://s/a", licence="CC0",
+            remote_url="https://img/a.jpg", **{field: value},
+        )  # fmt: skip
+
+
+def test_the_exif_reader_and_the_model_share_one_set_of_media():
+    from argus_quarry.exif import DIGITAL, SCAN
+    from argus_quarry.models import CAPTURE_MEDIA
+
+    assert {DIGITAL, SCAN} == CAPTURE_MEDIA

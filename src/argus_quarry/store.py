@@ -27,7 +27,14 @@ from pathlib import Path
 from argus_cortex.timestamps import utc_now_iso
 
 from argus_quarry.exif import SCAN
-from argus_quarry.models import DEFAULT_CATEGORY, Photograph, Subject, normalise_category
+from argus_quarry.models import (
+    CAPTURE_MEDIA,
+    CAPTURED_AT_SOURCES,
+    DEFAULT_CATEGORY,
+    Photograph,
+    Subject,
+    normalise_category,
+)
 
 
 class ProvenanceUnavailable(RuntimeError):
@@ -489,11 +496,17 @@ class ProvenanceStore:
         """Record a landed file. ``fetched_from`` is the mirror URL that served the bytes, if not ``remote_url``.
 
         ``captured_at`` is the capture date the file itself states, with ``captured_at_source`` naming
-        where it was read (``"exif"``, or ``"exif-scan"`` when a scanner wrote it and it dates the scan). ``camera_make`` / ``camera_model`` are the device the file's
-        EXIF names, and ``capture_medium`` what that device says (``digital`` / ``scan``, None if unnamed).
+        where it was read (``"exif"``, or ``"exif-scan"`` when a scanner wrote it and it dates the scan).
+        ``camera_make`` / ``camera_model`` are the device the file's EXIF names, and ``capture_medium`` what that device says (``digital`` / ``scan``, None if unnamed).
 
         ``remote_url`` itself is never rewritten: it stays the full-resolution primary and the resume key.
+        Both labels are closed sets (:data:`~argus_quarry.models.CapturedAtSource`, ``CaptureMedium``): a value
+        outside them raises ``ValueError`` instead of being stored where a consumer would misread it.
         """
+        if captured_at and captured_at_source not in CAPTURED_AT_SOURCES:
+            raise ValueError(f"unknown captured_at_source {captured_at_source!r}")
+        if capture_medium is not None and capture_medium not in CAPTURE_MEDIA:
+            raise ValueError(f"unknown capture_medium {capture_medium!r}")
         self._conn.execute(
             """UPDATE photographs
                    SET status = 'complete', filename = ?, sha256 = ?, width = ?, height = ?,

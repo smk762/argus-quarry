@@ -68,12 +68,19 @@ def provenance_record(ph: Photograph) -> dict:
         license=ph.licence or "",
         notes=ph.attribution or "",
     ).model_dump(mode="json")
-    if ph.category in LIKENESS_CATEGORIES:
-        record["likeness_consent"] = False
-        record["likeness_note"] = (
-            "a real, possibly named person; the licence covers the photo, not consent to use their likeness"
-        )
+    record.update(likeness_mark(ph.category))
     return record
+
+
+def likeness_mark(category: str) -> dict:
+    """``likeness_consent: false`` and its note for a person category, else nothing. The sidecar and the
+    ``/photos`` API both carry it, so a consumer reading either one sees the same mark."""
+    if category not in LIKENESS_CATEGORIES:
+        return {}
+    return {
+        "likeness_consent": False,
+        "likeness_note": "a real, possibly named person; the licence covers the photo, not consent to use their likeness",
+    }
 
 
 def _safe_part(value: str | None) -> bool:

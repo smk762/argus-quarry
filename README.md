@@ -169,7 +169,9 @@ to its own export. It holds `"producer": "argus-quarry"` and a `schema` id (dark
 too), the row's provenance (licence, source and landing URLs, attribution, SHA256, …), and a
 `provenance` block in argus-cortex's shared `Provenance` shape (`kind: "stock"`). A photo in a person
 category (`identity`) also carries `"likeness_consent": false`: the licence covers the photo, not the
-person in it, so curator and argus-mask refuse it as a face source.
+person in it, so curator and argus-mask refuse it as a face source. The `/photos` API carries the same
+mark on the same photos. A consumer treats a person photo whose sidecar is missing, or which has no
+`likeness_consent: true`, as refused: consent is never read into an absent field.
 
 ## Provenance model
 

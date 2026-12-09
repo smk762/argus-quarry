@@ -16,6 +16,7 @@ On disk everything is sorted into ``<category>/<subject>/`` subfolders.
 from __future__ import annotations
 
 import re
+from typing import Literal, get_args
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator
@@ -31,6 +32,13 @@ PhotoStatus = ("pending", "downloading", "complete", "failed", "duplicate", "qua
 # but categories are not hard-validated so downstream can extend them.
 SUBJECT_CATEGORIES = ("identity", "wardrobe", "setting", "concept")
 DEFAULT_CATEGORY = "identity"
+#: Where a ``captured_at`` was read: ``exif`` (EXIF ``DateTimeOriginal``, no scanner named) or ``exif-scan``
+#: (a scanner's, so the date of the scan). A closed set: anything else is refused, never stored.
+CapturedAtSource = Literal["exif", "exif-scan"]
+#: What the EXIF device says about the capture (``argus_quarry.exif``): a scanner or a camera.
+CaptureMedium = Literal["scan", "digital"]
+CAPTURED_AT_SOURCES: frozenset[str] = frozenset(get_args(CapturedAtSource))
+CAPTURE_MEDIA: frozenset[str] = frozenset(get_args(CaptureMedium))
 
 # Licence strings we accept as free-to-use for this archive. We normalise the
 # messy per-source labels (Commons ``extmetadata``, museum rights URIs, …) and
@@ -275,16 +283,17 @@ class Photograph(BaseModel):
     #: When the photo was taken, as an ISO 8601 local datetime (with its UTC offset when known), read
     #: from the landed bytes. ``None`` when the file states no date. On a scan it is the scan's date.
     captured_at: str | None = None
-    #: Where ``captured_at`` came from: ``"exif"`` (EXIF ``DateTimeOriginal``: the shot), ``"exif-scan"`` (the same
-    #: tag from a scanner, so the date of the scan, not the shot), or ``None`` with no date.
-    captured_at_source: str | None = None
+    #: Where ``captured_at`` came from: ``"exif"`` (EXIF ``DateTimeOriginal`` from a file that names no scanner;
+    #: the shot's date only where ``capture_medium`` is ``"digital"``), ``"exif-scan"`` (the same tag from a
+    #: scanner, so the date of the scan, not the shot), or ``None`` with no date.
+    captured_at_source: CapturedAtSource | None = None
     #: The device the file's EXIF names (``Make`` / ``Model``), each ``None`` when the file names none.
     camera_make: str | None = None
     camera_model: str | None = None
     #: What that device says about the capture: ``"scan"`` (a film or flatbed scanner), ``"digital"`` (a
     #: camera or phone), or ``None`` when no device is named, which means unknown, never digital. A
     #: digital camera photographing a print reads as ``"digital"``: this names the device, not the subject.
-    capture_medium: str | None = None
+    capture_medium: CaptureMedium | None = None
 
 
 # ── Backward-compatible aliases (the pre-0.2 portrait-only API) ─────────

@@ -192,6 +192,29 @@ jobs:
             echo "::error::CHANGELOG.md has no section for ${version}"
             exit 1
           fi
+      - name: Check the assets are the files PyPI serves
+        # A re-run rebuilds dist/, while publish-pypi skips the files PyPI already holds: a rebuild that differs
+        # byte for byte (another toolchain, a moved tag) must not land on the Release beside a different PyPI file.
+        # PyPI's JSON can lag an upload by a moment, so a missing file is asked for again before it fails.
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for attempt in 1 2 3 4 5 6; do
+            rm -f pypi.json; curl -fsS "https://pypi.org/pypi/argus-quarry/${version}/json" -o pypi.json || true
+            missing=0; mismatch=0
+            for f in dist/*; do
+              name="$(basename "$f")"
+              want="$(jq -r --arg n "$name" '.urls[]? | select(.filename == $n) | .digests.sha256' pypi.json 2>/dev/null || true)"
+              have="$(sha256sum "$f" | cut -d' ' -f1)"
+              if [ -z "$want" ]; then missing=1; echo "not on PyPI yet: $name"
+              elif [ "$want" != "$have" ]; then mismatch=1; echo "::error::$name differs from the PyPI file ($have, PyPI $want)"
+              fi
+            done
+            [ "$mismatch" = 0 ] || exit 1
+            [ "$missing" = 1 ] || exit 0
+            sleep 30
+          done
+          echo "::error::PyPI does not list every file in dist/ for ${version}"
+          exit 1
       - name: Create or update the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

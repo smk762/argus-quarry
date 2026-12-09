@@ -195,7 +195,7 @@ def test_photos_default_status_and_shape(client, seeded):
     assert body["offset"] == 0 and body["limit"] == 100
     assert len(body["photos"]) == 3
     photo = next(p for p in body["photos"] if p["id"] == seeded["with_file"])
-    assert set(photo) == PHOTO_FIELDS
+    assert set(photo) == PHOTO_FIELDS | {"likeness_consent", "likeness_note"}  # an identity photo
     assert photo["subject"] == "Albert_Einstein"
     assert photo["licence"] == "CC0"
     assert photo["sha256"] == "aa"
@@ -238,6 +238,18 @@ def test_photo_by_id(client, seeded):
     assert body["subject"] == "Kimono" and body["category"] == "wardrobe"
 
     assert client.get("/photos/999999").status_code == 404
+
+
+def test_a_person_photo_carries_the_sidecars_likeness_mark_in_the_api(client, seeded):
+    """The export sidecar marks a person photo ``likeness_consent: false``; the API must not drop it."""
+    from argus_quarry.export import likeness_mark
+
+    for path in (f"/photos/{seeded['with_file']}", "/photos?category=identity"):
+        body = client.get(path).json()
+        for photo in body.get("photos", [body]):
+            assert photo["likeness_consent"] is False
+            assert {k: photo[k] for k in ("likeness_consent", "likeness_note")} == likeness_mark("identity")
+    assert "likeness_consent" not in client.get(f"/photos/{seeded['wardrobe']}").json()
 
 
 def test_thumb_happy_path(client, seeded):

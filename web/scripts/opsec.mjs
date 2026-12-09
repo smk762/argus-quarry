@@ -31,12 +31,23 @@ const PATTERNS = [
   ["email address", /(?<![\w.%+-])[\w.%+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){0,8}\.[a-z]{2,63}\b/gi],
 ];
 
-/** The private denylist, from the environment (a CI secret, never committed): one term per line or comma. */
+/**
+ * The private denylist, from the environment (a CI secret, never committed): one term per line or comma. Where the
+ * secret must be present (`OPSEC_DENYLIST_REQUIRED=1`: CI on this repo's own branches, the demo deploy), an empty one
+ * throws rather than let the gate pass checking none of it. Elsewhere (a local run, a fork PR, which GitHub gives no
+ * secrets) it is empty, and the check says so in its log.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ */
 export function denylistFromEnv(env = process.env) {
-  return (env.OPSEC_DENYLIST ?? "")
+  const terms = (env.OPSEC_DENYLIST ?? "")
     .split(/[\n,]/)
     .map((term) => term.trim())
     .filter(Boolean);
+  if (!terms.length && env.OPSEC_DENYLIST_REQUIRED === "1") {
+    throw new Error("OPSEC_DENYLIST is empty or unset, and OPSEC_DENYLIST_REQUIRED=1 says this run needs it");
+  }
+  return terms;
 }
 
 /**

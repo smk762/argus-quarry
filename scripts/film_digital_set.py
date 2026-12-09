@@ -58,37 +58,40 @@ SAFE_ID = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*")
 
 def draw(index: Path, scores: Path, seed: int) -> tuple[list[dict], dict[str, int]]:
     """Candidates per stratum (in a seeded order, OVERDRAW x quota) and every stratum's population."""
-    con = duckdb.connect()
-    # ATTACH and a view's DDL take no bound parameters: the paths go in as escaped literals.
-    con.execute(f"ATTACH {sql_path(index)} AS ix (READ_ONLY)")
-    con.execute(f"CREATE TEMP VIEW e AS {ze.era_join_sql(scores)}")
-    excluded = ", ".join("?" * len(EXCLUDED_COLLECTIONS))
-    con.execute(
-        f"""
-        CREATE TEMP TABLE pool AS
-        SELECT i.id, i.url, i.collection, e.clip_era, e.clip_era_conf,
-               CASE WHEN e.clip_era_conf < 0.5 THEN 'lt0.5' WHEN e.clip_era_conf < 0.7 THEN '0.5-0.7' ELSE 'ge0.7' END
-                   AS band
-        FROM e JOIN ix.items i USING (pos)
-        WHERE e.clip_kind = 'photo' AND e.clip_era IN ('1980-1999', '2000-now')
-          AND i.tone IS DISTINCT FROM 'bw' AND i.collection NOT IN ({excluded})
-        """,
-        list(EXCLUDED_COLLECTIONS),
-    )
-    population = {
-        f"{era}|{band}": n
-        for era, band, n in con.execute("SELECT clip_era, band, count(*) FROM pool GROUP BY 1, 2").fetchall()
-    }
-    rows = con.execute(
-        """
-        SELECT id, url, collection, clip_era, clip_era_conf, band FROM pool
-        QUALIFY row_number() OVER (PARTITION BY clip_era, band ORDER BY hash(id, ?::BIGINT))
-                <= CASE clip_era WHEN '2000-now' THEN ? ELSE ? END
-        -- The seeded order is the order callers walk to replace rejects: the QUALIFY only picks the rows.
-        ORDER BY clip_era, band, hash(id, ?::BIGINT), id
-        """,
-        [seed, math.ceil(QUOTA["2000-now"] * OVERDRAW), math.ceil(QUOTA["1980-1999"] * OVERDRAW), seed],
-    ).fetchall()
+    with duckdb.connect() as con:  # closed on return: the ATTACHed index and temp tables go with it
+        # ATTACH and a view's DDL take no bound parameters: the paths go in as escaped literals.
+        con.execute(f"ATTACH {sql_path(index)} AS ix (READ_ONLY)")
+        con.execute(f"CREATE TEMP VIEW e AS {ze.era_join_sql(scores)}")
+        excluded = ", ".join("?" * len(EXCLUDED_COLLECTIONS))
+        con.execute(
+            f"""
+            CREATE TEMP TABLE pool AS
+            SELECT i.id, i.url, i.collection, e.clip_era, e.clip_era_conf,
+                   CASE WHEN e.clip_era_conf < 0.5 THEN 'lt0.5' WHEN e.clip_era_conf < 0.7 THEN '0.5-0.7'
+                        ELSE 'ge0.7' END AS band
+            FROM e JOIN ix.items i USING (pos)
+            WHERE e.clip_kind = 'photo' AND e.clip_era IN ('1980-1999', '2000-now')
+              AND i.tone IS DISTINCT FROM 'bw' AND (i.collection IS NULL OR i.collection NOT IN ({excluded}))
+              -- A row with no confidence has no band: leave it out rather than let the CASE's ELSE count it as
+              -- ge0.7. A row with no collection is not an excluded one, so it stays (NOT IN would drop it).
+              AND e.clip_era_conf IS NOT NULL
+            """,
+            list(EXCLUDED_COLLECTIONS),
+        )
+        population = {
+            f"{era}|{band}": n
+            for era, band, n in con.execute("SELECT clip_era, band, count(*) FROM pool GROUP BY 1, 2").fetchall()
+        }
+        rows = con.execute(
+            """
+            SELECT id, url, collection, clip_era, clip_era_conf, band FROM pool
+            QUALIFY row_number() OVER (PARTITION BY clip_era, band ORDER BY hash(id, ?::BIGINT))
+                    <= CASE clip_era WHEN '2000-now' THEN ? ELSE ? END
+            -- The seeded order is the order callers walk to replace rejects: the QUALIFY only picks the rows.
+            ORDER BY clip_era, band, hash(id, ?::BIGINT), id
+            """,
+            [seed, math.ceil(QUOTA["2000-now"] * OVERDRAW), math.ceil(QUOTA["1980-1999"] * OVERDRAW), seed],
+        ).fetchall()
     cols = ("id", "url", "collection", "clip_era", "clip_era_conf", "band")
     return [dict(zip(cols, r, strict=True)) for r in rows], population
 
