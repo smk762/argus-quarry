@@ -369,8 +369,7 @@ Next.js frontend, so:
   *slices*. This adds the server's **one** write route, deliberately:
   `POST /archives/{name}/fetch` lands a slice through `IngestEngine` (the same
   licence-gate → dedup → land path as `fetch`). It is off unless
-  `QUARRY_ALLOW_FETCH=1` and a `QUARRY_FETCH_TOKEN` of 32+ characters are both
-  set; when off, the UI downloads the slice JSON and the
+  `QUARRY_ALLOW_FETCH=1`; when off, the UI downloads the slice JSON and the
   operator runs `argus-quarry archives fetch slice.json`. The provenance routes
   below remain strictly read-only.
   *What a client can send:* the body is a `SliceSpec` (`extra="forbid"`): the
@@ -385,13 +384,16 @@ Next.js frontend, so:
   `_` and `-`; the subject is slugified (`slugify_name`); and ingest refuses any
   category, subject or source that is empty, `.`, `..` or holds a separator or NUL
   before it writes anything (`_unsafe_path_part`). *Who may call it:* a holder of
-  the fetch token. Armed, the route answers `401` without
-  `Authorization: Bearer <QUARRY_FETCH_TOKEN>` (compared in constant time), and
-  `QUARRY_ALLOW_FETCH=1` with no token, or a short one, leaves it unarmed: a
-  forgotten secret fails closed, never open. The token is one shared secret for
-  the deployment, not per-user auth, and plain HTTP carries it readably, so an
-  armed server still belongs on a loopback or trusted network, or behind TLS
-  (README, "HTTP server"). The CLI's `archives fetch` runs locally and needs none.
+  the suite's service token for quarry, `ARGUS_QUARRY_API_TOKEN`. The check is
+  argus-cortex's `server.api_token`, one app-wide dependency (cortex ADR-0012),
+  not quarry's own: every route that is not a read needs `Authorization: Bearer`,
+  so a write route added later is covered without being named. A missing or
+  wrong token is `401`; with none set a write is `503`, unless `serve` binds a
+  loopback address (its default, `127.0.0.1`); once set it is required on
+  loopback too. Fail closed, never open. The token is one shared secret for the
+  suite's callers, not per-user auth, and plain HTTP carries it readably, so a
+  server that writes still belongs on a trusted network, or behind TLS (README,
+  "HTTP server"). The CLI's `archives fetch` runs locally and needs none.
 - **Megalith mirror (2026-11, #16):** Flickr photos deleted since Megalith was
   built return 404/410. `archives mirror-index` records where each image sits
   in the Drawthings mirror's tar shards, and ingest falls back to a byte-range read

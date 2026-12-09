@@ -299,7 +299,11 @@ def subjects(
 @app.command()
 def serve(
     port: int = Option(8102, "--port", "-p", help="Port to listen on"),
-    host: str = Option("0.0.0.0", "--host", help="Host to bind to"),
+    host: str = Option(
+        "127.0.0.1",
+        "--host",
+        help="Host to bind to: loopback by default (cortex ADR-0012). Off loopback, writes need ARGUS_QUARRY_API_TOKEN.",
+    ),
     cors: bool = Option(False, "--cors", help="Enable CORS (allow all origins, read-only)"),
     cors_origin: list[str] = Option(
         [],
@@ -311,18 +315,29 @@ def serve(
     """Start the provenance API (FastAPI) on :8102.
 
     The pool root comes from $QUARRY_HOME (default ./quarry), same as every
-    other command. Read-only except the opt-in archive slice fetch
-    (QUARRY_ALLOW_FETCH=1 plus a QUARRY_FETCH_TOKEN its callers send as a bearer token) — see DESIGN.md section 9.
+    other command. Read-only except the opt-in archive slice fetch (QUARRY_ALLOW_FETCH=1), which, like any
+    route that is not a read, needs Authorization: Bearer $ARGUS_QUARRY_API_TOKEN. With the token unset, writes
+    stay open only when --host is a loopback address — see DESIGN.md section 9.
     """
     try:
         import uvicorn
+        from argus_cortex.server import api_token_required, is_loopback_host
 
         from argus_quarry.server import create_app
+        from argus_quarry.server.app import API_TOKEN
     except ImportError as _exc:  # pragma: no cover
         typer.echo("Server requires: pip install argus-quarry[server]", err=True)
         raise typer.Exit(1) from _exc
 
-    application = create_app(cors=cors, cors_origins=list(cors_origin) or None)
+    # Without the token a server writes for anyone only when nothing off this machine can reach it.
+    loopback = is_loopback_host(host)
+    if not loopback and not api_token_required(API_TOKEN, open_without_token=True):
+        typer.echo(
+            f"{API_TOKEN.name} is not set and --host {host} is not loopback: POST /archives/{{name}}/fetch answers "
+            "503 until it is set. Callers send it as Authorization: Bearer.",
+            err=True,
+        )
+    application = create_app(cors=cors, cors_origins=list(cors_origin) or None, open_without_token=loopback)
     uvicorn.run(application, host=host, port=port)
 
 

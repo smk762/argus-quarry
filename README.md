@@ -228,21 +228,24 @@ Copy `.env.example` to `.env`. Key knobs:
 | `QUARRY_USER_AGENT` | _(unset)_ | Fallback UA, used when `COMMONS_USER_AGENT` is unset |
 | `DATASET_DIR` | `./data` | Published view `export` writes into |
 | `QUARRY_PD12M_DIR` / `QUARRY_MEGALITH_DIR` | _(unset)_ | Archived metadata for the [archives](#public-domain-archives) (`<root>/pd12m`, `<root>/megalith`) |
-| `QUARRY_ALLOW_FETCH` | _(unset = off)_ | Let `POST /archives/{name}/fetch` land a slice from the server (needs `QUARRY_FETCH_TOKEN` too) |
-| `QUARRY_FETCH_TOKEN` | _(unset)_ | The bearer token the fetch route requires, 32+ characters (`python -c "import secrets; print(secrets.token_urlsafe(32))"`). Unset or shorter, fetch stays off even with `QUARRY_ALLOW_FETCH=1` |
+| `QUARRY_ALLOW_FETCH` | _(unset = off)_ | Let `POST /archives/{name}/fetch` land a slice from the server |
+| `ARGUS_QUARRY_API_TOKEN` | _(unset)_ | The bearer token every write route requires (cortex ADR-0012), e.g. `openssl rand -hex 32`. Read through argus-cortex's settings, so it can live in the suite file, where quarry's callers read it too. Unset, writes answer `503` unless `serve` binds loopback |
 | `QUARRY_CORS_ORIGINS` | _(unset)_ | Comma-separated browser origins for `serve` (same as `--cors-origin`). Required for a studio to POST slice fetches; replaces `--cors`'s read-only `*` |
 
 ## HTTP server
 
 A tiny provenance API (FastAPI) over the raw pool. It is read-only apart from
-one opt-in route, the archive slice fetch, which is refused unless both
-`QUARRY_ALLOW_FETCH=1` and `QUARRY_FETCH_TOKEN` are set (see [Public-domain archives](#public-domain-archives)).
+one opt-in route, the archive slice fetch, which is refused unless
+`QUARRY_ALLOW_FETCH=1` is set (see [Public-domain archives](#public-domain-archives)).
 
-> **The fetch route takes a bearer token.** Armed, it answers `401` to any request without
-> `Authorization: Bearer <QUARRY_FETCH_TOKEN>`; `QUARRY_ALLOW_FETCH=1` without a token of 32+ characters leaves it off
-> (`fetch_allowed: false`), so a forgotten secret fails closed. The token is a shared secret, not per-user auth and
-> not encryption: over plain HTTP anyone who can watch the traffic can read and replay it, so keep an armed server on
-> `127.0.0.1` or a trusted private network (or behind TLS), and rotate the token by restarting with a new one.
+> **Writes take the suite's service token** (argus-cortex's `server.api_token`, cortex ADR-0012). Every route that
+> is not a read, the fetch route and any added later, answers `401` without `Authorization: Bearer
+> $ARGUS_QUARRY_API_TOKEN`, checked before the route runs. With the token unset a write is `503` naming the
+> variable, unless the server binds loopback: `serve` binds `127.0.0.1` by default, and only there runs writes
+> without a token. Once set, the token is required on loopback too, which is how a server behind a same-host proxy
+> closes. `/health` reports which holds as `api_token_required`. The token is a shared secret, not per-user auth and
+> not encryption: over plain HTTP anyone who can watch the traffic can read and replay it, so keep a server that
+> writes on a trusted private network (or behind TLS). It is read on every request, so rotating it needs no restart.
 > `QUARRY_CORS_ORIGINS` still limits which *browser* pages may call the route. A client can't choose what lands: it
 > sends a query, and the server builds every record (URL, licence) from its own index, through the licence gate.
 It powers the
@@ -251,7 +254,8 @@ way `/curate` talks to argus-curator on `:8101`.
 
 ```bash
 pip install "argus-quarry[server]"          # fastapi + uvicorn
-argus-quarry serve --host 0.0.0.0 --port 8102 --cors
+argus-quarry serve --port 8102 --cors                    # binds 127.0.0.1
+argus-quarry serve --host 0.0.0.0 --port 8102 --cors    # the network can reach it: set ARGUS_QUARRY_API_TOKEN
 ```
 
 `--cors` allows any origin, read-only. The fetch route needs an explicit list,
@@ -318,11 +322,11 @@ never leaks a filesystem path. Point an orchestrator's *readiness* probe at
 *liveness* probe at `/health`.
 
 `/health` is served by argus-cortex's `install_health`, so its body is the
-suite's `ServiceHealth` with quarry's own `quarry_home` and `fetch_allowed`
-beside it. `status` is always `ok`: quarry gives it no dependency checks, which
+suite's `ServiceHealth` with quarry's own `quarry_home`, `fetch_allowed` and
+`api_token_required` beside it. `status` is always `ok`: quarry gives it no dependency checks, which
 is what keeps it independent of the pool (`GET /health?checks=0` answers the
 same). `read_only` is `true` unless the archive fetch is armed
-(`QUARRY_ALLOW_FETCH=1` with a `QUARRY_FETCH_TOKEN`). `peer` and `build` repeat the container's `ARGUS_PEER`
+(`QUARRY_ALLOW_FETCH=1`). `api_token_required` says whether a write needs the token now. `peer` and `build` repeat the container's `ARGUS_PEER`
 and `ARGUS_BUILD` variables when they are set.
 
 | Endpoint | Returns |
@@ -478,7 +482,7 @@ The server exposes the same thing over HTTP. Every route is `GET` except the fet
 | `GET /archives/{name}/items/{id}` | one item |
 | `GET /archives/{name}/thumb?id=&size=` | WEBP rendered in memory (PD12M), or a 307 to Flickr's own 500px rendition (Megalith) |
 | `GET /archives/{name}/slice?<search filters>&category=&subject=&limit=` | `{slice, matches, will_fetch, command, fetch_allowed}` |
-| `POST /archives/{name}/fetch` (slice JSON body) | NDJSON `start` / `item` / `done` or `error` frames (an `item` frame's `fetched_from` is the URL the bytes came from); **403 unless armed** (`QUARRY_ALLOW_FETCH=1` and `QUARRY_FETCH_TOKEN`), with the slice and CLI command in the body; **401 without `Authorization: Bearer <QUARRY_FETCH_TOKEN>`**; 409 while another fetch runs |
+| `POST /archives/{name}/fetch` (slice JSON body) | NDJSON `start` / `item` / `done` or `error` frames (an `item` frame's `fetched_from` is the URL the bytes came from); **401 without `Authorization: Bearer $ARGUS_QUARRY_API_TOKEN`** (503 with none set, off loopback), checked first; **403 unless `QUARRY_ALLOW_FETCH=1`**, with the slice and CLI command in the body; 409 while another fetch runs |
 
 ### Megalith mirror
 
