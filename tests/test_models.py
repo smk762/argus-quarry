@@ -33,6 +33,14 @@ from argus_quarry.models import (
         ("formerly CC0, now CC BY-NC", None),
         ("not public domain in the US", None),
         ("public domain status unknown", None),
+        # rightsstatements.org's restricted "No Copyright" statements grant nothing outright
+        ("No Copyright", "PD"),
+        ("No Copyright - Contractual Restrictions", None),
+        ("No Copyright - Other Known Legal Restrictions", None),
+        ("No Copyright - United States", None),
+        ("No Copyright \u2013 Non-Commercial Use Only", None),
+        ("no copyright (contractual restrictions apply)", None),
+        ("Public domain, US only", None),
         # tokens match whole words only: "pd" is not in "updated"
         ("CC BY-SA, updated 2020", None),
         ("Proprietary (rpd licence)", None),

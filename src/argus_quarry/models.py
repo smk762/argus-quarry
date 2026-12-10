@@ -66,8 +66,14 @@ _CC0_RE = _word("cc0", "creative commons zero")
 _PD_RE = _word(*_ACCEPTED_TOKENS)
 _QUALIFIER_RE = re.compile(
     r"(?<![a-z0-9])(?:not|non|unknown|formerly|previously|no longer|unclear|uncertain|disputed"
-    r"|nc|noncommercial|non-commercial|cc[- ]?by)(?![a-z0-9])"
+    r"|nc|noncommercial|non-commercial|cc[- ]?by"
+    r"|contractual|legal restrictions?|us only|united states only)(?![a-z0-9])"
 )
+# rightsstatements.org's "No Copyright" family names its limit after the phrase ("No Copyright - Contractual
+# Restrictions", "No Copyright - Other Known Legal Restrictions", "No Copyright - United States"): only the bare
+# phrase grants anything, so any suffix after a separator quarantines it. Flickr's "No known copyright
+# restrictions" has no separator and stays accepted.
+_NOC_SUFFIX_RE = re.compile(r"(?<![a-z0-9])no copyright\s*[-\u2013\u2014:(/,;]\s*[a-z]")
 
 
 def normalise_licence(raw: str | None) -> str | None:
@@ -84,7 +90,7 @@ def normalise_licence(raw: str | None) -> str | None:
         return None
     # A negated or qualified label ("Not CC0", "formerly CC0, now CC BY-NC", "public domain
     # status unknown") names the free licence without granting it: never guess, quarantine.
-    if _QUALIFIER_RE.search(text):
+    if _QUALIFIER_RE.search(text) or _NOC_SUFFIX_RE.search(text):
         return None
     if _CC0_RE.search(text):
         return "CC0"
