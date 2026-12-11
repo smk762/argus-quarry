@@ -112,7 +112,7 @@ const DOCUMENT_WRITE = new RegExp(String.raw`\bdocument\.write(?:ln)?\s*\(\s*${S
 // parsed, end to end, and every chunk that can carry text (EXIF, XMP, PNG text, ICC profiles, JPEG comments) is
 // scanned with the full patterns. A file that doesn't parse as its extension's format from its first byte to its
 // last (text behind a valid header, bytes after the end marker, a chunk overrunning the file) is scanned as text,
-// whole. So is every format without a parser here. The private denylist reads every file's raw bytes regardless.
+// whole. So is every format without a parser here. The private denylist reads every file's raw bytes regardless, and an image's decoded metadata too.
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 // PNG chunks that hold only image data; any other chunk (text, EXIF, ICC, an unknown ancillary one) is scanned.
 const PNG_PIXELS = new Set(["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "acTL", "fcTL", "fdAT"]);
@@ -395,9 +395,12 @@ for (const file of files.filter((f) => !lstatSync(f).isSymbolicLink())) {
   if (metadata === null) {
     for (const hit of opsecHits(text, denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
   } else {
-    for (const hit of denylistHits(text, denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
+    const raw = denylistHits(text, denylist);
+    for (const hit of raw) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
+    // The metadata meets the denylist too: a term in a compressed chunk (zTXt, iCCP, compressed iTXt) never shows in the
+    // raw bytes. A term the raw bytes already showed (an uncompressed chunk) is reported once, from there.
     const tags = metadata.map((part) => part.toString("utf8")).join("\n");
-    for (const hit of opsecHits(tags, [])) problems.push(`${file} (metadata): ${hit.kind} (${hit.match})`);
+    for (const hit of opsecHits(tags, raw.length ? [] : denylist)) problems.push(`${file} (metadata): ${hit.kind} (${hit.match})`);
   }
 }
 if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");

@@ -373,6 +373,31 @@ describe("check-static", () => {
     expect(stderr).not.toContain("gpu-box-7");
   });
 
+  it("checks the denylist in compressed PNG text, standalone or inside an ICO, and reports a plain chunk's term once", () => {
+    const out = exportWith();
+    const keyed = (keyword: string, text: string) => Buffer.concat([Buffer.from(`${keyword}\0\0`), deflateSync(text)]);
+    writeFileSync(join(out, "ztxt.png"), png(pngChunk("zTXt", keyed("Comment", "made on gpu-box-7"))));
+    writeFileSync(join(out, "iccp.png"), png(pngChunk("iCCP", keyed("ICC", "profile from gpu-box-7"))));
+    const itxt = Buffer.concat([Buffer.from("Comment\0\x01\0\0\0"), deflateSync("made on gpu-box-7")]);
+    writeFileSync(join(out, "itxt.png"), png(pngChunk("iTXt", itxt)));
+    const inner = png(pngChunk("zTXt", keyed("Comment", "made on gpu-box-7")));
+    const dir = Buffer.alloc(22);
+    dir.writeUInt16LE(1, 2);
+    dir.writeUInt16LE(1, 4);
+    dir.writeUInt32LE(inner.length, 6 + 8);
+    dir.writeUInt32LE(22, 6 + 12);
+    writeFileSync(join(out, "icon.ico"), Buffer.concat([dir, inner]));
+    writeFileSync(join(out, "plain.png"), png(pngChunk("tEXt", Buffer.from("Comment\0made on gpu-box-7"))));
+    const { ok, stderr } = check(out, "gpu-box-7");
+    expect(ok).toBe(false);
+    expect(stderr).toContain("ztxt.png (metadata): denylisted term");
+    expect(stderr).toContain("itxt.png (metadata): denylisted term");
+    expect(stderr).toContain("iccp.png (metadata): denylisted term");
+    expect(stderr).toContain("icon.ico (metadata): denylisted term");
+    expect(stderr.match(/plain\.png[^\n]*denylisted term/g)).toHaveLength(1);
+    expect(stderr).not.toContain("gpu-box-7");
+  });
+
   it("passes well-formed images whose pixel bytes look like paths, and scans their metadata chunks", () => {
     const clean = exportWith();
     writeFileSync(join(clean, "a.png"), png(pngChunk("IDAT", Buffer.from("~/x"))));
