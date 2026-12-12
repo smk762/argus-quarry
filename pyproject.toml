@@ -13,6 +13,7 @@ authors = [{ name = "smk762" }]
 keywords = [
     "public-domain", "cc0", "provenance", "dataset", "portraits",
     "wikimedia-commons", "acquisition", "lora", "licensing",
+    "argus", "dataset-acquisition",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -78,6 +79,7 @@ Demo = "https://quarry.dragonhound.dev/"
 Repository = "https://github.com/smk762/argus-quarry"
 Issues = "https://github.com/smk762/argus-quarry/issues"
 Changelog = "https://github.com/smk762/argus-quarry/blob/dev/CHANGELOG.md"
+"Argus suite" = "https://dragonhound.dev/#suite"
 
 [tool.hatch.version]
 source = "vcs"
