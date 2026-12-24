@@ -173,11 +173,8 @@ export const quarantinedRecordShowsNoImage = always(
 
 // Every record page shows a non-empty licence.
 export const recordPageShowsALicence = always(
-  now(() => page.current.onRecord && page.current.licence === null).implies(
-    eventually(() => !page.current.onRecord || (page.current.licence !== null && page.current.licence.length > 0)).within(
-      3,
-      "seconds",
-    ),
+  now(() => page.current.onRecord && !(page.current.licence && page.current.licence.length > 0)).implies(
+    eventually(() => !page.current.onRecord || (page.current.licence ?? "").length > 0).within(3, "seconds"),
   ),
 );
 

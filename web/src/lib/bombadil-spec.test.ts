@@ -127,4 +127,10 @@ describe("Bombadil spec: record nav keeps the filter", () => {
   it("ignores links outside the record nav whose text merely contains Prev or Next", () => {
     expect(navKeepsFilter((doc) => doc.querySelector("header nav")!.append('<a href="/">Previous</a><a href="/">Next steps</a>'))).toBe(true);
   });
+
+  it("checks empty licences as well as missing licence elements", () => {
+    const source = readFileSync(new URL("../../bombadil/spec.ts", import.meta.url), "utf8").replaceAll(/\s+/g, " ");
+    expect(source).toContain("page.current.onRecord && !(page.current.licence && page.current.licence.length > 0)");
+    expect(source).toContain('(page.current.licence ?? "").length > 0');
+  });
 });
