@@ -128,8 +128,13 @@ def _load_subjects(path: Path) -> list[Subject]:
     return subjects
 
 
+GIT_TIMEOUT = 30.0  # a stalled git (a lock, a hung hook) is abandoned rather than waited on forever
+
+
 def _git(*args: str) -> str:
-    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(
+        ["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True, timeout=GIT_TIMEOUT
+    ).stdout.strip()
 
 
 def _versions() -> dict:
