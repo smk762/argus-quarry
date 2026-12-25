@@ -77,6 +77,20 @@ def test_record_stops_at_the_budget_and_files_skips_under_their_own_subject(tmp_
     assert run["subjects_file"] == str(subjects)
 
 
+def test_versions_gives_up_on_a_git_that_hangs(monkeypatch):
+    """A stalled git (a lock, a hung hook) must not hang the recorder: _git passes a timeout."""
+    ran: list[dict] = []
+
+    def fake_run(cmd, **kwargs):
+        ran.append({"cmd": cmd, **kwargs})
+        return SimpleNamespace(stdout="cafe123\n")
+
+    monkeypatch.setattr(record_tape.subprocess, "run", fake_run)
+    assert record_tape._versions()["commit"] == "cafe123"
+    assert ran[0]["cmd"][:3] == ["git", "-C", str(record_tape.ROOT)]
+    assert isinstance(ran[0].get("timeout"), (int, float)) and ran[0]["timeout"] > 0
+
+
 def test_thumb_applies_exif_orientation(tmp_path):
     exif = Image.Exif()
     exif[0x0112] = 6  # rotate 90° CW to display
