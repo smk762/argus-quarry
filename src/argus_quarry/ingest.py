@@ -304,17 +304,19 @@ class IngestEngine:
                         photo_id=photo_id,
                         reason=f"sha256 mismatch: expected {expected_sha256[:12]}, got {actual_sha256[:12]}",
                     )
+            # 2. Verify + apply per-file resolution cap (re-encode/downscale as needed).
+            try:
+                result = self._verify_and_cap(tmp, _ext_for(url))
+            except Exception as exc:
+                _discard_download(tmp)
+                if url != record.remote_url and n < len(candidates):
+                    logger.warning("mirror_verify_failed_trying_next", url=url, error=str(exc), next=candidates[n][0])
+                    continue
+                self.store.set_status(photo_id, "failed")
+                logger.warning("verify_failed", url=url, error=str(exc))
+                return IngestOutcome(status="failed", photo_id=photo_id, reason=f"decode:{exc}")
             fetched_from = url
             break
-
-        # 2. Verify + apply per-file resolution cap (re-encode/downscale as needed).
-        try:
-            result = self._verify_and_cap(tmp, _ext_for(fetched_from))
-        except Exception as exc:
-            tmp.unlink(missing_ok=True)
-            self.store.set_status(photo_id, "failed")
-            logger.warning("verify_failed", url=record.remote_url, error=str(exc))
-            return IngestOutcome(status="failed", photo_id=photo_id, reason=f"decode:{exc}")
 
         landed = result.path
         file_size = landed.stat().st_size

@@ -307,6 +307,31 @@ def test_offsets_from_another_revision_are_discarded(mirror_env):
     assert any("00000" in url for _m, url, _r in hub.requests)  # rescanned for the pinned revision
 
 
+def test_revision_change_does_not_rewrite_marker_when_stale_offset_delete_fails(mirror_env, monkeypatch):
+    import os
+
+    from argus_quarry.archives import ArchiveUnavailable
+
+    cfg, hub = mirror_env
+    mirror = MegalithMirror(cfg)
+    with _net(cfg, hub) as net:
+        mirror.build(net, shards=["00000"])
+        (mirror.work_dir / "REVISION").write_text("someotherrevision\n")
+        real_unlink = os.unlink
+
+        def fail_tsv_unlink(path, *args, **kwargs):
+            if str(path).endswith(".tsv"):
+                raise PermissionError(f"cannot remove {path}")
+            return real_unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "unlink", fail_tsv_unlink)
+        with pytest.raises(PermissionError):
+            mirror.build(net, shards=["00000"])
+    assert (mirror.work_dir / "REVISION").read_text().strip() == "someotherrevision"
+    with pytest.raises(ArchiveUnavailable):
+        mirror.consolidate()
+
+
 def test_no_index_means_no_fallback_not_an_error(mirror_env):
     cfg, _hub = mirror_env
     records = list(get_archive("megalith", cfg).records(SliceSpec(archive="megalith", subject="x")))

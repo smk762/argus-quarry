@@ -47,7 +47,7 @@ def parse(text: str) -> tuple[list[tuple[str, str | None, str]], set[str]]:
 
 
 def latest_tag() -> Version | None:
-    out = subprocess.run(["git", "tag", "--list", "v*"], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["git", "tag", "--list", "v*"], capture_output=True, text=True, check=True, timeout=30).stdout
     versions = []
     for tag in out.split():
         try:

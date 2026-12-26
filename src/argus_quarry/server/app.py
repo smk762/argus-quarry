@@ -567,7 +567,10 @@ def _public_only_transport():  # noqa: ANN202 - httpx.HTTPTransport, imported la
             for addr in _public_addresses(host, port):
                 try:
                     return super().connect_tcp(addr, port, timeout, local_address, socket_options)
-                except httpcore.ConnectError as exc:  # try the next vetted address, like create_connection
+                except (
+                    httpcore.ConnectError,
+                    httpcore.ConnectTimeout,
+                ) as exc:  # try the next vetted address, like create_connection
                     last = exc
             raise last  # type: ignore[misc]  # _public_addresses never returns an empty list
 

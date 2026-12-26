@@ -328,7 +328,10 @@ class MegalithMirror:
         if scanned_at != revision and self.scanned():
             # Offsets of another (or an unrecorded) revision point at other bytes: rescan.
             logger.warning("mirror_revision_changed", old=scanned_at, new=revision)
-            shutil.rmtree(self.shards_dir, ignore_errors=True)
+            if self.shards_dir.exists():
+                shutil.rmtree(self.shards_dir)
+            if self.scanned():
+                raise OSError(f"failed to clear stale mirror offsets in {self.shards_dir}")
         self.work_dir.mkdir(parents=True, exist_ok=True)
         marker.write_text(revision + "\n")
 

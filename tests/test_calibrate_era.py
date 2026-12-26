@@ -56,3 +56,25 @@ def test_an_empty_held_out_set_reports_none_not_nan():
     assert out["accuracy"] is None and out["balanced_accuracy"] is None and out["within_one_bucket"] is None
     assert all(row["kept"] is None and row["accuracy"] is None for row in out["by_threshold"])
     json.dumps(out, allow_nan=False)
+
+
+def test_era_calibration_doc_boundary_table_matches_json():
+    import json
+    import re
+
+    data = json.loads((ROOT / "docs" / "era-calibration.json").read_text(encoding="utf-8"))
+    expected = data["calibrated"]["boundary"]["rows_true"]
+    doc = (ROOT / "docs" / "era-calibration.md").read_text(encoding="utf-8")
+    row_re = re.compile(r"^\|\s*(≤1945|1946-1979|1980-1999|2000-now)\s*\(([\d,]+)\)\s*\|(.+)\|$")
+    found: dict[str, tuple[int, list[int]]] = {}
+    for line in doc.splitlines():
+        if m := row_re.match(line.strip()):
+            label = m.group(1).replace("≤", "<=")
+            total = int(m.group(2).replace(",", ""))
+            cells = [int(c.strip().replace(",", "")) for c in m.group(3).split("|")]
+            found[label] = (total, cells)
+    assert set(found) == set(expected)
+    for label, exp_cells in expected.items():
+        total, cells = found[label]
+        assert cells == exp_cells, f"row {label}: doc {cells} != json {exp_cells}"
+        assert sum(cells) == total, f"row {label}: sum({cells}) != {total}"
