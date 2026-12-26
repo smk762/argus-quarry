@@ -434,9 +434,11 @@ Next.js frontend, so:
   Filters run inside the vector search as a FAISS bitmap selector, so ranking
   never post-filters a page empty. The text tower is an optional, lazy extra
   (`[search]`) so the default install stays torch-free. No sibling serves CLIP
-  text embeddings, and quarry does not depend on cortex. This is ranking only:
-  it records nothing and never drives dedup (that is still `sha256`, and
-  near-dup selection is curator's).
+  text embeddings, and the semantic/CLIP search path does not depend on cortex
+  (quarry depends on `argus-cortex` for its HTTP `server.api_token` dependency
+  and `install_health` / `ServiceHealth` contract, not for CLIP embeddings).
+  This is ranking only: it records nothing and never drives dedup (that is still
+  `sha256`, and near-dup selection is curator's).
 
 Strictly read-only means the *store*, not just the routes. The server opens the
 pool via `ProvenanceStore.open_readable()`, which never mkdirs, never migrates
