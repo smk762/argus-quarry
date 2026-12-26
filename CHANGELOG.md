@@ -4,8 +4,11 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-26
+
 ### Changed
 
+- **A write needs `ARGUS_QUARRY_API_TOKEN` on loopback too.** `serve` no longer leaves `POST /archives/{name}/fetch` open because `--host` is `127.0.0.1`. With the token unset the route is `503` on every host. `--open-without-token` is the explicit exception, and only for a loopback `--host`; a request that sends an `Origin` header is still `403`, so a page cannot POST to localhost. **Upgrading:** a laptop `serve` that fetched without a token now needs the token, or that flag.
 - **Variables are now `ARGUS_QUARRY_<NAME>`** (smk762/argus-cortex#409): `QUARRY_*` and `COMMONS_USER_AGENT` are still read, with a deprecation warning, so nothing has to change today. `DATASET_DIR` keeps its name. Every variable can now also come from the Argus suite file, and `.env.example` is generated from the declared list.
 - **argus-cortex 0.23** is required.
 - CI uses argus-ci v1.4.0 and its new suite rules; the SHA-256 of a landed file now comes from `argus_cortex.hashing.sha256_file`.
@@ -14,6 +17,7 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 ### Added
 
 - Bombadil now explores the hosted demo's static replay (#129). CI runs `web/bombadil/spec.ts` for one minute on every PR and 45 minutes a night; a violation is reported without failing the job while the spec beds in.
+- Architecture decision records in `docs/adr/`.
 
 ### Fixed
 
@@ -22,6 +26,9 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 - The static export check reads UTF-16 image metadata (EXIF `XP*` tags) too, so a private path or denylisted term there
   is found.
 - A read-only mount no longer opens the provenance DB as immutable when its `-wal` cannot be checked (a `stat` error, or a path the safety check refuses). Only a missing or empty `-wal` counts as none, so committed rows are never silently left out.
+- `NetClient.download`, `read_range` and `resolve_redirect` raise a permanent HTTP error on the first response, as `get_json` already did, instead of retrying it and spending the source's shared rate limit.
+- Hosted demo `check-static`: the site origin is the pinned `SITE_URL` in `siteMetadata.ts`, not the home page's canonical. A build whose pages, including home, name some other origin fails, and so does an `og:image` or `twitter:image` on that origin.
+- `scripts/record_tape.py` gives up on a `git` call after 30 seconds instead of hanging.
 
 ## [0.6.0] - 2026-12-18
 
@@ -45,11 +52,10 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Changed
 
-- **A write needs `ARGUS_QUARRY_API_TOKEN` on loopback too.** `serve` no longer leaves `POST /archives/{name}/fetch` open because `--host` is `127.0.0.1`. With the token unset the route is `503` on every host. `--open-without-token` is the explicit exception, and only for a loopback `--host`; a request that sends an `Origin` header is still `403`, so a page cannot POST to localhost. **Upgrading:** a laptop `serve` that fetched without a token now needs the token, or that flag.
 - CI checks that `main` follows `dev`: a pull request into `main` must be this repo's release PR from `dev`, and a push to `main` must already be on `dev` or a release merge of `dev`'s tree (`.github/workflows/branch-rules.yml`).
 - **argus-cortex 0.22** (`>=0.22.0,<0.23`; was 0.20).
 - **argus-cortex 0.20** (was 0.16). `/health` and the export sidecar's `provenance` block are unchanged: cortex added no field to `ServiceHealth` or `Provenance` between 0.16.1 and 0.20.0. Quarry reads no suite file and holds no GPU lock or broker token, so cortex 0.20's upgrade steps for those don't apply to it.
-- **Write routes need the suite's service token, and `serve` binds loopback** (argus-cortex's `server.api_token`, cortex ADR-0012). Every route that is not a read, today only `POST /archives/{name}/fetch`, needs `Authorization: Bearer $ARGUS_QUARRY_API_TOKEN`, checked app-wide before the route runs: `401` without it. With the token unset a write is `503` naming the variable on every host, loopback included; the one exception is `--open-without-token` on a loopback `--host` (see "A write needs `ARGUS_QUARRY_API_TOKEN` on loopback too" above). The token is read through argus-cortex's settings, so one suite-file line configures quarry and its callers, and rotating it needs no restart. `/health` gains `api_token_required`. `serve --host` now defaults to `127.0.0.1` (was `0.0.0.0`); the Docker image passes `--host 0.0.0.0` itself. **Upgrading:** a server armed with `QUARRY_ALLOW_FETCH=1` and reached over the network (any Docker deployment included) answers `503` to fetches until `ARGUS_QUARRY_API_TOKEN` is set, and its callers (argus-studio) must send it. A bare `serve` that others reached on `0.0.0.0` now needs `--host 0.0.0.0`. The CLI's `archives fetch` is local and unchanged.
+- **Write routes need the suite's service token, and `serve` binds loopback** (argus-cortex's `server.api_token`, cortex ADR-0012). Every route that is not a read, today only `POST /archives/{name}/fetch`, needs `Authorization: Bearer $ARGUS_QUARRY_API_TOKEN`, checked app-wide before the route runs: `401` without it. With the token unset a write is `503` naming the variable, unless the server binds loopback. Set, it is required on loopback too. The token is read through argus-cortex's settings, so one suite-file line configures quarry and its callers, and rotating it needs no restart. `/health` gains `api_token_required`. `serve --host` now defaults to `127.0.0.1` (was `0.0.0.0`); the Docker image passes `--host 0.0.0.0` itself. **Upgrading:** a server armed with `QUARRY_ALLOW_FETCH=1` and reached over the network (any Docker deployment included) answers `503` to fetches until `ARGUS_QUARRY_API_TOKEN` is set, and its callers (argus-studio) must send it. A bare `serve` that others reached on `0.0.0.0` now needs `--host 0.0.0.0`. The CLI's `archives fetch` is local and unchanged.
 - `uv.lock` is committed and CI's `lock` job runs `uv lock --check`, so the pinned set can't drift from `pyproject.toml`. Nothing installs from it yet: CI and the image still take the `pyproject.toml` ranges.
 - CI calls argus-ci at its `v1.0.0` release, pinned by commit SHA, instead of the moving `@v1` tag; Dependabot proposes each later argus-ci release as a PR.
 - Dependabot opens a monthly PR into `dev` bumping every SHA-pinned action and reusable workflow in `.github/workflows` (`.github/dependabot.yml`), the suite's own `smk762/argus-ci` refs included (see the entry above): no ref tracks a moving tag.
@@ -62,8 +68,6 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ### Fixed
 
-- `NetClient.download`, `read_range` and `resolve_redirect` raise a permanent HTTP error on the first response, as `get_json` already did, instead of retrying it and spending the source's shared rate limit.
-- Hosted demo `check-static`: the site origin is the pinned `SITE_URL` in `siteMetadata.ts`, not the home page's canonical. A build whose pages, including home, name some other origin fails, and so does an `og:image` or `twitter:image` on that origin.
 - Legacy pool relocation and `verify` join a photograph's category, subject and filename with `safe_join`, so a stored `..` cannot move or open a file outside the images directory. Era scores and the semantic pointer do the same for an archive name.
 - A mirror rebuild whose new revision has not scanned every shard keeps the published index. An empty or partial rescan no longer replaces it.
 - Tar member names in ustar and GNU long-name fields decode with `surrogateescape`, so one non-UTF-8 name does not stop the shard scan.
@@ -97,7 +101,7 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 - Hosted demo `check-static`: an image, font, media or archive file skips the path-and-address scan only if its bytes start with that format's signature (a NUL byte no longer exempts text), PDFs are always scanned, and the private denylist is checked in every file. The opsec gate numbers lines from one index instead of re-splitting the text per hit.
 - Demo deploy: staging deploys from CI and from a manual run share one concurrency group and are never cancelled mid-upload; a CI run for a commit that is no longer `dev`'s tip skips its deploy; a `v*` tag deploys to production only if its commit is on `dev` and passed CI.
 - Release workflow: a re-run sets the GitHub Release's prerelease flag from the tag, as the first run does.
-- Docs: `POST /archives/{name}/fetch` needs `Authorization: Bearer $ARGUS_QUARRY_API_TOKEN` on every host, including loopback; with it unset a write is `503`. `--open-without-token` is the loopback-only exception (README, DESIGN §9). `oversize` is in DESIGN §5's status list; DESIGN §8 shows the consumers' read-only `QUARRY_HOME` mount; `exif` means no scanner named, and a date is the shot's only where `capture_medium` is `digital`.
+- Docs: `POST /archives/{name}/fetch` needs `Authorization: Bearer $ARGUS_QUARRY_API_TOKEN` when that token is set (including on loopback); with it unset a write is `503` off loopback and open only on loopback (README, DESIGN §9). `oversize` is in DESIGN §5's status list; DESIGN §8 shows the consumers' read-only `QUARRY_HOME` mount; `exif` means no scanner named, and a date is the shot's only where `capture_medium` is `digital`.
 - A Megalith item whose photo page URL names no Flickr owner gets no photographer and an attribution that names only the dataset, instead of an empty photographer and `Flickr user  via Megalith-10m`.
 - `scripts/film_digital_set.py`: the drawn candidates come back grouped by stratum in their seeded order, so walking them to replace rejects picks the same images on every run with the same seed.
 - `ProvenanceStore.counts_by` runs one literal query per groupable column (`source`, `licence`, `status`, `category`); no column name is spliced into SQL.
@@ -299,7 +303,8 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 First release: provenance-first acquisition of public-domain / CC0 portraits from Wikimedia Commons into a SQLite-tracked raw pool, with export to a curator-ready tree.
 
-[Unreleased]: https://github.com/smk762/argus-quarry/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-quarry/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/smk762/argus-quarry/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/smk762/argus-quarry/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/smk762/argus-quarry/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/smk762/argus-quarry/compare/v0.3.1...v0.4.0
