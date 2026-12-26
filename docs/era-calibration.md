@@ -49,7 +49,7 @@ Held-out items whose caption medium is photo, by true era (caption year) and pre
 | ≤1945 (2,229) | 2,139 | 45 | 11 | 34 |
 | 1946-1979 (123) | 48 | 67 | 7 | 1 |
 | 1980-1999 (17) | 2 | 3 | 12 | 0 |
-| 2000-now (22) | 7 | 1 | 2 | 11 |
+| 2000-now (22) | 8 | 1 | 2 | 11 |
 
 Caption-dated photos near the boundary are too few to judge it (17 and 22 items), and the 34 "≤1945 → 2000-now" cells are mostly not errors. A hand audit read 100 random captions where `photo, 2000-now, conf ≥ 0.5` disagreed with a pre-2000 caption year, drawn from 6,000 random dated items. About 98 described a modern photograph of an older dated subject: a 1929 Ford at a car show, a plaque reading "Built AD 1874", an 1878 coin beside a ruler, a museum specimen label "Lea, 1857", a house number "1515". One or two were ambiguous, and none was clearly an old photograph.
 

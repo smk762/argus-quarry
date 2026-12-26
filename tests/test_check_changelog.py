@@ -95,3 +95,18 @@ def test_tag_mode():
 def test_real_changelog_has_every_tagged_release():
     text = (Path(__file__).parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
     assert cc.check_tag(text, "v0.4.0") == []
+
+
+def test_latest_tag_passes_subprocess_timeout(monkeypatch):
+    from types import SimpleNamespace
+
+    seen: dict[str, object] = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen.update(kwargs)
+        return SimpleNamespace(stdout="v0.3.1\nv0.4.0\nnot-a-version\n")
+
+    monkeypatch.setattr(cc.subprocess, "run", fake_run)
+    assert cc.latest_tag() == Version("0.4.0")
+    assert isinstance(seen.get("timeout"), (int, float)) and seen["timeout"] > 0

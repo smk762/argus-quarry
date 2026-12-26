@@ -604,6 +604,25 @@ def test_a_primary_that_fails_in_transit_never_falls_back_to_a_mirror(config):
     assert net.downloads == [primary]
 
 
+def test_undecodable_mirror_bytes_fall_back_to_primary(config):
+    """A mirror returning corrupt bytes or an error page falls through to the next candidate."""
+    from argus_quarry.models import Alternate
+
+    primary, mirror = "https://img/good.jpg", "https://mirror/bad.jpg"
+    record = make_record(primary).model_copy(
+        update={
+            "alternates": [Alternate(remote_url=mirror, rate_source="m1")],
+            "prefer_alternates": True,
+        }
+    )
+    net = _GoneNet({mirror: b"<html>not an image</html>", primary: make_image_bytes(seed=43)})
+    with ProvenanceStore(config.db_path) as store:
+        out = IngestEngine(config, store, net).ingest_record(record)
+    assert out.status == "complete", out
+    assert out.fetched_from == primary
+    assert net.downloads == [mirror, primary]
+
+
 def test_a_retried_row_stores_the_licence_this_run_vetted(config):
     url = "https://img/relicensed.jpg"
     with ProvenanceStore(config.db_path) as store:

@@ -133,4 +133,11 @@ describe("Bombadil spec: record nav keeps the filter", () => {
     expect(source).toContain("page.current.onRecord && !(page.current.licence && page.current.licence.length > 0)");
     expect(source).toContain('(page.current.licence ?? "").length > 0');
   });
+
+  it("waits for post-hydration filtering in cardsMatchTheActiveFilter", () => {
+    const source = readFileSync(new URL("../../bombadil/spec.ts", import.meta.url), "utf8").replaceAll(/\s+/g, " ");
+    expect(source).toContain(
+      'export const cardsMatchTheActiveFilter = always( now(() => page.current.onList && !page.current.cardsMatchFilter).implies( eventually(() => !page.current.onList || page.current.cardsMatchFilter).within(3, "seconds"), ), );',
+    );
+  });
 });

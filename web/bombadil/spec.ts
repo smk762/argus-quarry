@@ -164,7 +164,11 @@ export const eachFilterGroupHasOneCurrentPill = always(
 export const countMatchesTheCards = always(
   () => !page.current.onList || page.current.count === null || page.current.count === page.current.shown,
 );
-export const cardsMatchTheActiveFilter = always(() => !page.current.onList || page.current.cardsMatchFilter);
+export const cardsMatchTheActiveFilter = always(
+  now(() => page.current.onList && !page.current.cardsMatchFilter).implies(
+    eventually(() => !page.current.onList || page.current.cardsMatchFilter).within(3, "seconds"),
+  ),
+);
 
 // A quarantined record page shows no image from the record and does show the explanation.
 export const quarantinedRecordShowsNoImage = always(

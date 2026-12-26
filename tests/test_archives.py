@@ -844,6 +844,32 @@ def test_archive_original_fetch_connects_to_the_address_it_vetted(archives_confi
     assert connects and all(addr == ("93.184.216.34", 80) for addr in connects)  # the IP, never the hostname
 
 
+def test_archive_original_fetch_falls_back_to_next_address_on_connect_timeout(archives_config, monkeypatch):
+    import socket
+
+    import argus_quarry.server.app as server_app
+
+    def fake_getaddrinfo(host, port, *a, **k):
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.35", port)),
+        ]
+
+    connects: list[tuple] = []
+
+    def fake_create_connection(address, *a, **k):
+        connects.append(address)
+        if address[0] == "93.184.216.34":
+            raise TimeoutError("timed out")
+        raise ConnectionRefusedError("second address tried")
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(socket, "create_connection", fake_create_connection)
+    with pytest.raises(httpx.ConnectError):
+        server_app._fetch_original(archives_config, "http://cdn.test/x.jpg")
+    assert connects == [("93.184.216.34", 80), ("93.184.216.35", 80)]
+
+
 def test_a_second_fetch_while_one_runs_is_409(archives_config, monkeypatch):
     import threading
 

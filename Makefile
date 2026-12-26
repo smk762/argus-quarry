@@ -37,12 +37,13 @@ clean:  ## Remove build artifacts
 	rm -rf $(DIST) build src/*.egg-info src/argus_quarry/*.egg-info web/.next web/out
 
 smoke: build  ## Build wheel, install in throwaway venv, smoke-test import
-	$(eval TMPVENV := $(shell mktemp -d))
-	$(UV) venv $(TMPVENV)/venv
-	$(UV) pip install --python $(TMPVENV)/venv $(DIST)/*.whl
-	$(TMPVENV)/venv/bin/python -c \
+	@set -e; \
+	tmpvenv=$$(mktemp -d); \
+	trap 'rm -rf "$$tmpvenv"' EXIT; \
+	$(UV) venv "$$tmpvenv/venv"; \
+	$(UV) pip install --python "$$tmpvenv/venv" $(DIST)/*.whl; \
+	"$$tmpvenv/venv/bin/python" -c \
 		"from argus_quarry import PortraitRecord, __version__; print(f'argus-quarry {__version__} OK')"
-	rm -rf $(TMPVENV)
 
 check: lint test build  ## Full local CI: lint + test + build
 	@echo ""
