@@ -56,4 +56,4 @@ pages: web-install  ## Static export of the recorded tape to web/out/, with a ha
 	cd web && npm run build
 
 shared-check:  ## The vendored Dragonhound shared layer is unedited and matches the published v1 manifest
-	node web/vendor/dh/sync-shared.mjs --check . --against https://dragonhound.dev/brand/v1/manifest.json --allow-outdated
+	node web/vendor/dh/sync-shared.mjs --check . --against https://dragonhound.dev/brand/v1/manifest.json
