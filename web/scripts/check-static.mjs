@@ -20,8 +20,9 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 
+import { denylistFromEnv, opsecFindings } from "@dragonhound/argus-cortex/opsec";
+
 import { inlineScriptHashes, policy } from "./csp.mjs";
-import { denylistFromEnv, denylistHits, opsecHits } from "./opsec.mjs";
 
 const out = process.argv[2] ?? "out";
 const problems = [];
@@ -35,7 +36,7 @@ const list = (dir) =>
     : [];
 const files = list(out);
 for (const file of files) if (lstatSync(file).isSymbolicLink()) problems.push(`${file} is a symlink`);
-const denylist = denylistFromEnv();
+const denylist = denylistFromEnv(process.env);
 // Empty, the private-term check passes everything: say so in the log (CI requires the secret where it has one).
 if (!denylist.length) console.log("check-static: OPSEC_DENYLIST is empty, so the private denylist is not checked");
 const ACCEPTED = new Set(["PD", "CC0"]);
@@ -420,14 +421,14 @@ for (const file of files.filter((f) => !lstatSync(f).isSymbolicLink())) {
   const text = bytes.toString("utf8");
   const metadata = imageMetadata(file, bytes);
   if (metadata === null) {
-    for (const hit of opsecHits(text, denylist)) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
+    for (const hit of opsecFindings(text, denylist, { refuseTilde: true, userAtHost: false })) problems.push(`${file}:${hit.line}: ${hit.rule} (${hit.match})`);
   } else {
-    const raw = denylistHits(text, denylist);
-    for (const hit of raw) problems.push(`${file}:${hit.line}: ${hit.kind} (${hit.match})`);
+    const raw = opsecFindings(text, denylist).filter((hit) => hit.rule === "denylist");
+    for (const hit of raw) problems.push(`${file}:${hit.line}: ${hit.rule} (${hit.match})`);
     // The metadata meets the denylist too: a term in a compressed chunk (zTXt, iCCP, compressed iTXt) or a UTF-16 EXIF
     // tag never shows in the raw UTF-8 scan. A term the raw bytes already showed is reported once, from there.
     const tags = metadata.map(metadataText).join("\n");
-    for (const hit of opsecHits(tags, raw.length ? [] : denylist)) problems.push(`${file} (metadata): ${hit.kind} (${hit.match})`);
+    for (const hit of opsecFindings(tags, raw.length ? [] : denylist, { refuseTilde: true, userAtHost: false })) problems.push(`${file} (metadata): ${hit.rule} (${hit.match})`);
   }
 }
 if (!existsSync(join(out, "_headers"))) problems.push("no _headers file");
