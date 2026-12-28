@@ -197,7 +197,7 @@ def export_tree(
             continue
         parts = (ph.category, ph.subject, ph.filename)
         src = config.images_dir.joinpath(*parts)
-        dst = dest_root.joinpath(*parts)
+        dst = dest_root.joinpath(*parts)  # nosemgrep: inter-path-join checked below, before any use
         # Rows come from third-party metadata: never read or write outside the pool / dest.
         # dst's parent, not dst: an earlier symlink export left dst pointing into the pool by design.
         if (
