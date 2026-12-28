@@ -4,6 +4,10 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Changed
+
+- The demo's opsec check takes its rules from [argus-cortex's npm package](https://www.npmjs.com/package/@dragonhound/argus-cortex) instead of a copy here (smk762/argus-ci#245). Reserved example addresses such as `you@example.org` now pass. A build in GitHub Actions without `OPSEC_DENYLIST` fails unless `OPSEC_NO_DENYLIST=1` is set, which replaces `OPSEC_DENYLIST_REQUIRED`.
+
 ## [0.7.1] - 2026-12-28
 
 ### Fixed

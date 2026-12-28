@@ -101,7 +101,6 @@ jobs:
           make pages
         env:
           OPSEC_DENYLIST: ${{ secrets.OPSEC_DENYLIST }}
-          OPSEC_DENYLIST_REQUIRED: "1"
 
       - if: steps.plan.outputs.go == 'true'
         uses: smk762/argus-ci/.github/actions/pages-deploy@0c81df89e7b32c9f5f852e0219a509ff81d7998f # v1.6.0

@@ -27,7 +27,7 @@ function exportWith(body = "", head = CANONICAL("/")): string {
 }
 
 function check(out: string, denylist = "") {
-  const run = spawnSync(process.execPath, [SCRIPT, out], { encoding: "utf8", env: { ...process.env, OPSEC_DENYLIST: denylist } });
+  const run = spawnSync(process.execPath, [SCRIPT, out], { encoding: "utf8", env: { ...process.env, OPSEC_DENYLIST: denylist, OPSEC_NO_DENYLIST: denylist ? "" : "1" } });
   return { ok: run.status === 0, stderr: run.stderr };
 }
 
@@ -186,7 +186,7 @@ describe("check-static", () => {
   it.each([
     ["a JS chunk", "_next/static/chunks/main.js", 'const root="/home/alice/quarry";'],
     ["a stylesheet", "_next/static/css/app.css", "/* built on 192.168.1.20 */"],
-    ["an RSC payload", "__next._full.txt", '0:{"by":"someone@example.org"}'],
+    ["an RSC payload", "__next._full.txt", '0:{"by":"someone@realmail.net"}'],
     ["a data file", "data/extra.json", '{"dir":"/srv/quarry"}'],
   ])("refuses a private path or address in %s, not only in pages and the tape", (_, path, text) => {
     const out = exportWith();
@@ -307,7 +307,7 @@ describe("check-static", () => {
     writeFileSync(join(out, path), "built from /home/alice/quarry\n");
     const { ok, stderr } = check(out);
     expect(ok).toBe(false);
-    expect(stderr).toContain(`${path}:1: home directory path`);
+    expect(stderr).toContain(`${path}:1: home-path`);
   });
 
   it("refuses a meta refresh to another origin, and passes one to this site", () => {
@@ -380,7 +380,7 @@ describe("check-static", () => {
     writeFileSync(join(out, "real.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]));
     const { ok, stderr } = check(out);
     expect(ok).toBe(false);
-    expect(stderr).toContain("notes.png:1: home directory path");
+    expect(stderr).toContain("notes.png:1: home-path");
     expect(stderr).not.toContain("real.png");
   });
 
@@ -391,8 +391,8 @@ describe("check-static", () => {
     writeFileSync(join(out, "real.png"), png(pngChunk("IDAT", Buffer.from(" made on gpu-box-7 "))));
     const { ok, stderr } = check(out, "gpu-box-7");
     expect(ok).toBe(false);
-    expect(stderr).toContain("padded.png:2: home directory path"); // a NUL no longer exempts a file
-    expect(stderr).toMatch(/real\.png:\d+: denylisted term/); // the denylist reads every file's raw bytes
+    expect(stderr).toContain("padded.png:2: home-path"); // a NUL no longer exempts a file
+    expect(stderr).toMatch(/real\.png:\d+: denylist/); // the denylist reads every file's raw bytes
     expect(stderr).not.toContain("gpu-box-7");
   });
 
@@ -413,11 +413,11 @@ describe("check-static", () => {
     writeFileSync(join(out, "plain.png"), png(pngChunk("tEXt", Buffer.from("Comment\0made on gpu-box-7"))));
     const { ok, stderr } = check(out, "gpu-box-7");
     expect(ok).toBe(false);
-    expect(stderr).toContain("ztxt.png (metadata): denylisted term");
-    expect(stderr).toContain("itxt.png (metadata): denylisted term");
-    expect(stderr).toContain("iccp.png (metadata): denylisted term");
-    expect(stderr).toContain("icon.ico (metadata): denylisted term");
-    expect(stderr.match(/plain\.png[^\n]*denylisted term/g)).toHaveLength(1);
+    expect(stderr).toContain("ztxt.png (metadata): denylist");
+    expect(stderr).toContain("itxt.png (metadata): denylist");
+    expect(stderr).toContain("iccp.png (metadata): denylist");
+    expect(stderr).toContain("icon.ico (metadata): denylist");
+    expect(stderr.match(/plain\.png[^\n]*denylist/g)).toHaveLength(1);
     expect(stderr).not.toContain("gpu-box-7");
   });
 
@@ -428,20 +428,20 @@ describe("check-static", () => {
     expect(check(clean)).toEqual({ ok: true, stderr: "" });
 
     const out = exportWith();
-    writeFileSync(join(out, "text.png"), png(pngChunk("tEXt", Buffer.from("Author\0alice@example.org"))));
+    writeFileSync(join(out, "text.png"), png(pngChunk("tEXt", Buffer.from("Author\0alice@realmail.net"))));
     writeFileSync(join(out, "ztxt.png"), png(pngChunk("zTXt", Buffer.concat([Buffer.from("Comment\0\0"), deflateSync("/home/alice/shots")]))));
     writeFileSync(join(out, "exif.webp"), webp(["EXIF", Buffer.from("Exif\0\0 owner 192.168.1.20 ")]));
     writeFileSync(join(out, "xmp.webp"), webp(["XMP ", Buffer.from("<x:xmpmeta>/Users/bob/Pictures</x:xmpmeta>")]));
-    const comment = Buffer.from("by bob@example.org");
+    const comment = Buffer.from("by bob@realmail.net");
     const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xfe, 0, comment.length + 2]), comment, Buffer.from([0xff, 0xd9])]);
     writeFileSync(join(out, "c.jpg"), jpeg);
     const { ok, stderr } = check(out);
     expect(ok).toBe(false);
-    expect(stderr).toContain("text.png (metadata): email address");
-    expect(stderr).toContain("ztxt.png (metadata): home directory path");
-    expect(stderr).toContain("exif.webp (metadata): private IPv4 address");
-    expect(stderr).toContain("xmp.webp (metadata): home directory path");
-    expect(stderr).toContain("c.jpg (metadata): email address");
+    expect(stderr).toContain("text.png (metadata): email");
+    expect(stderr).toContain("ztxt.png (metadata): home-path");
+    expect(stderr).toContain("exif.webp (metadata): private-ip");
+    expect(stderr).toContain("xmp.webp (metadata): home-path");
+    expect(stderr).toContain("c.jpg (metadata): email");
   });
 
   it("scans an image whole when it doesn't parse to its end: text behind a valid header, or after IEND", () => {
@@ -451,7 +451,7 @@ describe("check-static", () => {
     writeFileSync(join(out, "riff.webp"), Buffer.concat([webp(), Buffer.from("\n/home/alice/build\n")]));
     const { ok, stderr } = check(out);
     expect(ok).toBe(false);
-    for (const name of ["header.png", "trailer.png", "riff.webp"]) expect(stderr).toMatch(new RegExp(`${name.replace(".", "\\.")}:\\d+: home directory path`));
+    for (const name of ["header.png", "trailer.png", "riff.webp"]) expect(stderr).toMatch(new RegExp(`${name.replace(".", "\\.")}:\\d+: home-path`));
   });
 
   it("refuses an SVG that loads from another origin", () => {
@@ -491,10 +491,10 @@ describe("check-static", () => {
 
   it("refuses an email address in _headers", () => {
     const out = exportWith();
-    writeFileSync(join(out, "_headers"), "/*\n  X-Contact: someone@example.org\n");
+    writeFileSync(join(out, "_headers"), "/*\n  X-Contact: someone@realmail.net\n");
     const { ok, stderr } = check(out);
     expect(ok).toBe(false);
-    expect(stderr).toContain("_headers:2: email address");
+    expect(stderr).toContain("_headers:2: email");
   });
 
   it("refuses UTF-16LE and UTF-16BE private paths and denylist terms in image EXIF/metadata chunks", () => {
@@ -506,15 +506,15 @@ describe("check-static", () => {
     writeFileSync(join(out, "xp-le-even.jpg"), jpegWithApp1(Buffer.concat([Buffer.from("Exif\0\0"), Buffer.from("/home/alice/build", "utf16le")])));
     writeFileSync(join(out, "xp-le-odd.jpg"), jpegWithApp1(Buffer.concat([Buffer.from("Exif\0"), Buffer.from("gpu-box-7", "utf16le")])));
     writeFileSync(join(out, "xp-be.jpg"), jpegWithApp1(Buffer.concat([Buffer.from("Exif\0\0"), utf16be("made on gpu-box-7 in /home/bob/pics")])));
-    writeFileSync(join(out, "xp-webp.webp"), webp(["EXIF", Buffer.concat([Buffer.from("Exif\0\0"), Buffer.from("alice@example.org", "utf16le")])]));
+    writeFileSync(join(out, "xp-webp.webp"), webp(["EXIF", Buffer.concat([Buffer.from("Exif\0\0"), Buffer.from("alice@realmail.net", "utf16le")])]));
 
     const { ok, stderr } = check(out, "gpu-box-7");
     expect(ok).toBe(false);
-    expect(stderr).toContain("xp-le-even.jpg (metadata): home directory path");
-    expect(stderr).toContain("xp-le-odd.jpg (metadata): denylisted term");
-    expect(stderr).toContain("xp-be.jpg (metadata): home directory path");
-    expect(stderr).toContain("xp-be.jpg (metadata): denylisted term");
-    expect(stderr).toContain("xp-webp.webp (metadata): email address");
+    expect(stderr).toContain("xp-le-even.jpg (metadata): home-path");
+    expect(stderr).toContain("xp-le-odd.jpg (metadata): denylist");
+    expect(stderr).toContain("xp-be.jpg (metadata): home-path");
+    expect(stderr).toContain("xp-be.jpg (metadata): denylist");
+    expect(stderr).toContain("xp-webp.webp (metadata): email");
     expect(stderr).not.toContain("gpu-box-7");
   });
 });
