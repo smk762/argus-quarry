@@ -14,13 +14,19 @@
   "cortex-copy",
   "cortex-fs-copy",
   "cortex-private-import",
+  "cortex-read-copy",
   "cortex-util-copy",
+  "credential-plain-http",
   "data-path-join",
   "dockerfile-user-copy",
   "entrypoints-on-top",
   "handler-scans-all",
   "handrolled-health",
+  "http-middleware",
+  "inline-atomic-write",
+  "insightface-import",
   "inter-path-join",
+  "jsonl-splitlines",
   "missing-timeout",
   "model-call-bypass",
   "peer-url-fallback",
@@ -43,57 +49,45 @@
    "count": 1
   },
   {
-   "rule": "data-path-join",
-   "path": "scripts/film_digital_set.py",
-   "text": "if not dest.exists():",
-   "count": 1
-  },
-  {
-   "rule": "data-path-join",
-   "path": "scripts/film_digital_set.py",
-   "text": "shutil.copy(args.thumbs / f\"{i}.jpg\", args.out / \"img\" / f\"{i}.jpg\")",
-   "count": 2
-  },
-  {
-   "rule": "data-path-join",
-   "path": "scripts/film_digital_set.py",
-   "text": "with Image.open(io.BytesIO(dest.read_bytes())) as im:",
-   "count": 1
-  },
-  {
-   "rule": "data-path-join",
-   "path": "src/argus_quarry/store.py",
-   "text": "if old.exists() and not new.exists():",
-   "count": 2
-  },
-  {
-   "rule": "data-path-join",
-   "path": "src/argus_quarry/store.py",
-   "text": "new.parent.mkdir(parents=True, exist_ok=True)",
-   "count": 1
-  },
-  {
-   "rule": "data-path-join",
-   "path": "src/argus_quarry/store.py",
-   "text": "old.replace(new)",
-   "count": 2
-  },
-  {
    "rule": "entrypoints-on-top",
    "path": "src/argus_quarry/cli.py",
    "text": "\"\"\"argus-quarry CLI (Typer): run / fetch / export / list / stats / verify / subjects / serve / archives.",
    "count": 1
   },
   {
-   "rule": "subprocess-timeout",
-   "path": "scripts/check_changelog.py",
-   "text": "out = subprocess.run([\"git\", \"tag\", \"--list\", \"v*\"], capture_output=True, text=True, check=True).stdout",
+   "rule": "inline-atomic-write",
+   "path": "src/argus_quarry/archives/mirror.py",
+   "text": "os.replace(tmp, self.shards_dir / f\"{shard}.tsv\")",
    "count": 1
   },
   {
-   "rule": "subprocess-timeout",
-   "path": "scripts/record_tape.py",
-   "text": "return subprocess.run([\"git\", \"-C\", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.strip()",
+   "rule": "inline-atomic-write",
+   "path": "src/argus_quarry/archives/museum.py",
+   "text": "os.replace(tmp, path)",
+   "count": 1
+  },
+  {
+   "rule": "inline-atomic-write",
+   "path": "src/argus_quarry/archives/semantic.py",
+   "text": "os.replace(tmp, pointer)",
+   "count": 1
+  },
+  {
+   "rule": "inline-atomic-write",
+   "path": "src/argus_quarry/export.py",
+   "text": "os.replace(tmp, sidecar)",
+   "count": 1
+  },
+  {
+   "rule": "jsonl-splitlines",
+   "path": "scripts/calibrate_flickr_upload.py",
+   "text": "for line in path.read_text().splitlines():",
+   "count": 1
+  },
+  {
+   "rule": "jsonl-splitlines",
+   "path": "src/argus_quarry/archives/museum.py",
+   "text": "for line in path.read_text().splitlines():",
    "count": 1
   }
  ]
