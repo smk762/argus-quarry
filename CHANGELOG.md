@@ -4,6 +4,18 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-28
+
+### Fixed
+
+- A mirror copy that downloads but can't be decoded no longer fails the photo: the next address for it is tried.
+- The Megalith mirror stops with an error when it can't clear the offsets of an older revision, instead of going on with offsets that point at other bytes.
+- Fetching an archive thumbnail tries a host's next address when the first one times out, not only when it refuses the connection.
+
+### Changed
+
+- The demo bar's Iris link is now vramstoker (dh-shared 1.2.14).
+
 ## [0.7.0] - 2026-12-26
 
 ### Changed
@@ -303,7 +315,8 @@ All notable changes to argus-quarry are recorded here. The format follows [Keep 
 
 First release: provenance-first acquisition of public-domain / CC0 portraits from Wikimedia Commons into a SQLite-tracked raw pool, with export to a curator-ready tree.
 
-[Unreleased]: https://github.com/smk762/argus-quarry/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/smk762/argus-quarry/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/smk762/argus-quarry/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/smk762/argus-quarry/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/smk762/argus-quarry/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/smk762/argus-quarry/compare/v0.4.0...v0.5.0
